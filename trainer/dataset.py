@@ -14,8 +14,9 @@ from . import settings as cfg
 
 INDEX_FIELDS = ["file", "category", "sign_id", "signer", "take", "fps", "n_frames", "trim_start",
                 "trim_end", "frames_kept", "hand_detect_rate", "both_hands_rate", "status",
-                "source_file", "width", "height", "extracted_at", "preprocess", "split"]
+                "source_file", "width", "height", "extracted_at", "preprocess", "split", "format"]
 SPLIT_NAMES = ("train", "val", "test")
+SAMPLE_FORMAT = "rich136"          # (32, 136) samples of docs/FEATURES.md; older samples (32, 128) are re-extracted
 VALIDATION_FIELDS = ["time", "source_file", "decision", "reason", "reviewer"]
 
 STATUS_OK = "ok"
@@ -123,8 +124,10 @@ def npy_rel_path(row) -> str:
 def read_index(paths: cfg.Paths) -> pd.DataFrame:
     if not paths.index_csv.exists():
         return pd.DataFrame(columns=INDEX_FIELDS)
-    df = pd.read_csv(paths.index_csv, dtype={"signer": str, "take": str, "split": str, "preprocess": str},
-                     keep_default_na=False)
+    df = pd.read_csv(paths.index_csv, dtype={"signer": str, "take": str, "split": str, "preprocess": str,
+                                             "format": str}, keep_default_na=False)
+    if "format" not in df.columns:
+        df["format"] = ""
     for c in ("hand_detect_rate", "both_hands_rate", "fps"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
     return df

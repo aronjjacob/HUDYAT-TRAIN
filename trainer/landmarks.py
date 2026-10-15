@@ -53,9 +53,8 @@ class Hand:
     landmarks: np.ndarray   # (21,3)
 
 
-def frame_vector(hands: list[Hand], width: int, height: int) -> tuple[np.ndarray, bool]:
-    """(128-vector, duplicate_label_happened). Slots by label; higher score wins a shared label."""
-    v = np.zeros(FRAME_DIM, dtype=np.float32)
+def pick_hands(hands: list[Hand]) -> tuple[dict[str, Hand], bool]:
+    """{label: hand} by handedness label; a shared label goes to the higher score. (hands, duplicate)."""
     best: dict[str, Hand] = {}
     duplicate = False
     for h in hands:
@@ -66,6 +65,13 @@ def frame_vector(hands: list[Hand], width: int, height: int) -> tuple[np.ndarray
             if h.score <= best[h.label].score:
                 continue
         best[h.label] = h
+    return best, duplicate
+
+
+def frame_vector(hands: list[Hand], width: int, height: int) -> tuple[np.ndarray, bool]:
+    """(128-vector, duplicate_label_happened). Slots by label; higher score wins a shared label."""
+    v = np.zeros(FRAME_DIM, dtype=np.float32)
+    best, duplicate = pick_hands(hands)
     for label, off, flag in (("Left", LEFT_OFFSET, LEFT_FLAG), ("Right", RIGHT_OFFSET, RIGHT_FLAG)):
         if label in best:
             v[off:off + HAND_DIM] = normalize_hand(best[label].landmarks, width, height)
@@ -76,17 +82,40 @@ def frame_vector(hands: list[Hand], width: int, height: int) -> tuple[np.ndarray
 # ----------------------------------------------------------------------------
 # 6.5 resampling
 # ----------------------------------------------------------------------------
+def _slots(width: int) -> list[tuple[np.ndarray, tuple[int, ...], int | None]]:
+    """[(value indices, presence flags, flag index to copy)] of a frame layout (docs/FEATURES.md).
+
+    128 = v1; 136 = rich (v1 + raw wrist and size per hand); 137 = v2 (v1 + movement per hand + both-hands
+    vector, which is 'present' when both hands are)."""
+    left = list(range(LEFT_OFFSET, LEFT_OFFSET + HAND_DIM))
+    right = list(range(RIGHT_OFFSET, RIGHT_OFFSET + HAND_DIM))
+    if width == 136:
+        left += [128, 129, 130, 134]
+        right += [131, 132, 133, 135]
+    elif width == 137:
+        left += [128, 129, 130]
+        right += [131, 132, 133]
+    elif width != FRAME_DIM:
+        raise ValueError(f"unknown frame layout with {width} values")
+    out = [(np.array(left), (LEFT_FLAG,), LEFT_FLAG), (np.array(right), (RIGHT_FLAG,), RIGHT_FLAG)]
+    if width == 137:
+        out.append((np.array([134, 135, 136]), (LEFT_FLAG, RIGHT_FLAG), None))
+    return out
+
+
 def resample(frames: np.ndarray, n_out: int = N_FRAMES, times: np.ndarray | None = None) -> np.ndarray:
-    """(T,128) -> (n_out,128). Each hand slot separately; never blends with an absent hand.
+    """(T,D) -> (n_out,D) for D = 128 / 136 / 137. Each hand slot separately (a hand's extra values go with it);
+    never blends with an absent hand.
 
     `times` (optional, length n_out, values in 0..T-1) replaces the uniform positions
     j*(T-1)/(n_out-1); augmentation uses it for time warping.
     """
     frames = np.asarray(frames, dtype=np.float32)
-    T = frames.shape[0]
+    T, D = frames.shape
     if T == 0:
         raise ValueError("no frames to resample")
-    out = np.zeros((n_out, FRAME_DIM), dtype=np.float32)
+    slots = _slots(D)
+    out = np.zeros((n_out, D), dtype=np.float32)
     if times is None:
         times = np.arange(n_out) * (T - 1) / (n_out - 1) if n_out > 1 else np.zeros(1)
     for j, t in enumerate(times):
@@ -95,13 +124,13 @@ def resample(frames: np.ndarray, n_out: int = N_FRAMES, times: np.ndarray | None
         i1 = min(i0 + 1, T - 1)
         w = t - i0
         nearest = i0 if w < 0.5 else i1
-        for off, flag in ((LEFT_OFFSET, LEFT_FLAG), (RIGHT_OFFSET, RIGHT_FLAG)):
-            sl = slice(off, off + HAND_DIM)
-            if frames[i0, flag] > 0.5 and frames[i1, flag] > 0.5:
-                out[j, sl] = (1 - w) * frames[i0, sl] + w * frames[i1, sl]
+        for idx, flags, flag in slots:
+            if all(frames[i0, f] > 0.5 and frames[i1, f] > 0.5 for f in flags):
+                out[j, idx] = (1 - w) * frames[i0, idx] + w * frames[i1, idx]
             else:
-                out[j, sl] = frames[nearest, sl]
-            out[j, flag] = frames[nearest, flag]
+                out[j, idx] = frames[nearest, idx]
+            if flag is not None:
+                out[j, flag] = frames[nearest, flag]
     return out
 
 
@@ -112,8 +141,8 @@ def present_mask(frames: np.ndarray) -> np.ndarray:
 
 @dataclass
 class ClipResult:
-    sample: np.ndarray          # (32,128) float32
-    frames: np.ndarray          # (T,128) all frames before trimming
+    sample: np.ndarray          # (32,136) float32, the rich sample (docs/FEATURES.md)
+    frames: np.ndarray          # (T,136) all frames before trimming
     hand_counts: np.ndarray     # (T,) number of hands MediaPipe detected per frame
     fps: float
     width: int
@@ -184,8 +213,9 @@ def detect(landmarker, frame_bgr: np.ndarray, timestamp_ms: int, data_dir: Path 
 
 def extract_clip(video_path: Path, fps_hint: float | None = None, model_path: Path = cfg.MODEL_PATH,
                  data_dir: Path | None = None, params: dict | None = None) -> ClipResult:
-    """Read every frame of a clip, run MediaPipe, build the (32,128) sample."""
+    """Read every frame of a clip, run MediaPipe, build the (32,136) rich sample."""
     import cv2
+    from .features import frame_vector_rich
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise IOError(f"cannot open video {video_path}")
@@ -203,7 +233,7 @@ def extract_clip(video_path: Path, fps_hint: float | None = None, model_path: Pa
             ts = max(last_ts + 1, int(round(i * 1000.0 / fps)))
             last_ts = ts
             hands = detect(landmarker, frame, ts, data_dir)
-            v, dup = frame_vector(hands, width, height)
+            v, dup = frame_vector_rich(hands, width, height)
             if dup:
                 dups.append(i)
             vectors.append(v)
@@ -286,7 +316,8 @@ def extract_image(image_path: Path, model_path: Path = cfg.MODEL_PATH, data_dir:
             lm.close()
     hands = [Hand(h[0].category_name, float(h[0].score), np.array([[q.x, q.y, q.z] for q in l], np.float32))
              for l, h in zip(res.hand_landmarks, res.handedness)]
-    frame = image_frame(hands, width, height)
+    from .features import photo_frame_rich
+    frame = photo_frame_rich(max(hands, key=lambda h: h.score) if hands else None, width, height)
     sample = np.repeat(frame[None], N_FRAMES, axis=0)
     found = 1.0 if hands else 0.0
     return ClipResult(sample, frame[None], np.array([len(hands)]), 30.0, w0, h0, 0, 0, found,

@@ -53,6 +53,7 @@ def _worker(job: dict) -> dict:
                                            or r.hand_detect_rate >= job["thr"]) else ds.STATUS_LOW)
         row["_dups"] = r.duplicate_frames
         row["preprocess"] = job["params_id"]
+        row["format"] = ds.SAMPLE_FORMAT
     except Exception as e:  # noqa: BLE001
         row.update(status=ds.STATUS_FAILED, _error=f"{type(e).__name__}: {e}")
     row["extracted_at"] = datetime.now().isoformat(timespec="seconds")
@@ -101,7 +102,7 @@ def plan(paths: cfg.Paths, data_dir: Path, reextract_all: bool = False,
         rel = ds.npy_rel_path(m)
         old = existing.get(rel)
         if (not reextract_all and old is not None and old.get("status") != ds.STATUS_FAILED
-                and (paths.work / rel).exists()):
+                and old.get("format") == ds.SAMPLE_FORMAT and (paths.work / rel).exists()):
             continue
         todo.append({"file": rel, "category": m["category"], "sign_id": m["sign_id"], "signer": m["signer"],
                      "take": m.get("take", ""), "source_file": m["file_path"], "split": m.get("split", ""),
