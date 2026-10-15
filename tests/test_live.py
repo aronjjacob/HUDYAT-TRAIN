@@ -6,7 +6,7 @@ import json
 import numpy as np
 
 from trainer import settings as cfg
-from trainer.live import LiveSegmenter, is_correct, save_attempt
+from trainer.live import LIVE_FIELDS, LiveSegmenter, is_correct, read_attempts, save_attempt
 
 
 def vec(i, present):
@@ -67,8 +67,22 @@ def test_correct_rule_and_csv(tmp_path, monkeypatch):
     s.write_text(json.dumps({"work_dir": str(tmp_path / "work")}))
     monkeypatch.setenv("HUDYAT_TRAINER_SETTINGS", str(s))
     paths = cfg.Paths()
-    save_attempt(paths, "colors", "Ana", "red", "red", 0.9, True, 123.4)
-    save_attempt(paths, "colors", "Ana", "red", "blue", 0.8, False, 99.0)
+    save_attempt(paths, "colors", "Ana", "right", "red", "red", 0.9, True, 123.4, "final-colors-1", 2)
+    save_attempt(paths, "colors", "Ben", "left", "red", "blue", 0.8, False, 99.0, "final-colors-1", 2)
     rows = list(csv.DictReader(open(paths.live_tests / "colors.csv", encoding="utf-8")))
     assert [r["correct"] for r in rows] == ["1", "0"]
-    assert set(rows[0]) == {"time", "tester", "target", "prediction", "confidence", "correct", "response_time_ms"}
+    assert list(rows[0]) == LIVE_FIELDS == ["time", "tester", "tester_hand", "target", "prediction", "confidence",
+                                            "correct", "response_time_ms", "model_run_id", "feature_version"]
+    assert rows[1]["tester_hand"] == "left" and rows[1]["model_run_id"] == "final-colors-1"
+    df = read_attempts(paths.live_tests / "colors.csv")
+    assert list(df["correct"]) == [1, 0] and df["response_time_ms"].iloc[0] == 123.4
+
+
+def test_old_live_files_are_still_read(tmp_path):
+    p = tmp_path / "old.csv"
+    p.write_text("time,tester,target,prediction,confidence,correct,response_time_ms\n"
+                 "2026-01-01T10:00:00,Ana,red,red,0.9,1,500\n")
+    df = read_attempts(p)
+    assert list(df.columns)[:len(LIVE_FIELDS)] == LIVE_FIELDS
+    assert df["tester_hand"].iloc[0] == "" and df["correct"].iloc[0] == 1
+    assert read_attempts(tmp_path / "missing.csv").empty

@@ -2,7 +2,7 @@
 so every step can also run without the UI:
 
   python extract.py [--all] [--category C ...]
-  python experiment.py --test random|loso --category C [--feature-version 1 2] [--no-canonical] [--mirror-aug]
+  python experiment.py --test random|loso --category C|all [--feature-version 1 2] [--no-canonical] [--mirror-aug]
                        [--epochs 150 --batch 32 --aug 5 --seed 42]      (several versions = one run each)
   python experiment.py --resume RUN_ID
   python train.py --category C [--from-run RUN_ID]                      (the final model)
@@ -47,7 +47,7 @@ def main(job: str, argv: list[str] | None = None) -> int:
         p.add_argument("--category", nargs="*", help="only these categories (alphabet_static_test only when named)")
     elif job == "experiment":
         p.add_argument("--test", choices=["random", "loso"])
-        p.add_argument("--category")
+        p.add_argument("--category", nargs="+", help="one or more categories, or all")
         p.add_argument("--feature-version", type=int, nargs="+", choices=[1, 2], default=[1])
         p.add_argument("--no-canonical", action="store_true", help="do not mirror left-handed clips")
         p.add_argument("--mirror-aug", action="store_true", help="mirror a share of the training clips")
@@ -95,10 +95,13 @@ def main(job: str, argv: list[str] | None = None) -> int:
                 if a.no_balance:
                     opts["balance"] = False
 
+                cats = _categories(a.category)
+
                 def several(ctx):
                     out = []
-                    for v in a.feature_version:
-                        out.append(experiments.run(ctx, a.test, a.category, {**opts, "feature_version": v}))
+                    for c in cats:
+                        for v in a.feature_version:
+                            out.append(experiments.run(ctx, a.test, c, {**opts, "feature_version": v}))
                     return {"message": " ".join(x["message"] for x in out), "runs": [x["run_id"] for x in out]}
                 r = jobs.run_job("experiment", several)
         elif job == "train":

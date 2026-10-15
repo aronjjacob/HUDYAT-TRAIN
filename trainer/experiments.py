@@ -330,6 +330,12 @@ def run(ctx, test: str | None = None, category: str | None = None, opts: dict | 
             rc.progress(0.0, "loading clips")
             _run_round(rc, paths, r, labels, o, mirror_ok, rdir, fit)
         results = aggregate(d)
+        ctx.progress(1.0, "drawing the figures")
+        try:
+            from .figures import run_figures
+            run_figures(d, results)
+        except Exception as e:  # noqa: BLE001 - the numbers are saved; a figure problem must not lose them
+            ctx.log(f"Warning: the figures could not be drawn ({type(e).__name__}: {e}). The results are saved.")
         _json(d / "state.json", {"state": "done", "t": time.time()})
     except BaseException:
         _json(d / "state.json", {"state": "stopped", "t": time.time()})

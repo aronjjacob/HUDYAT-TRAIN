@@ -17,7 +17,8 @@ from .landmarks import window_and_sample
 PRE_BUFFER_S = 0.1     # ring buffer before the first hand frame (matches the 0.1 s trim margin)
 END_ABSENT_S = 0.2     # "hands disappeared" = no hand for this long (recommended in 6.6)
 MAX_WINDOW_S = 3.0     # a window never lasts longer than this
-LIVE_FIELDS = ["time", "tester", "target", "prediction", "confidence", "correct", "response_time_ms"]
+LIVE_FIELDS = ["time", "tester", "tester_hand", "target", "prediction", "confidence", "correct", "response_time_ms",
+               "model_run_id", "feature_version"]
 
 
 def _round_half_up(x: float) -> int:
@@ -106,18 +107,45 @@ class Classifier:
                 "hand_detect_rate": hdr, "sample": sample}
 
 
-def save_attempt(paths: cfg.Paths, category: str, tester: str, target: str, prediction: str,
-                 confidence: float, correct: bool, response_ms: float) -> None:
+def save_attempt(paths: cfg.Paths, category: str, tester: str, tester_hand: str, target: str, prediction: str,
+                 confidence: float, correct: bool, response_ms: float, model_run_id: str = "",
+                 feature_version: int | str = "") -> None:
+    """Append one Test-mode attempt to work/live_tests/<category>.csv. An older file without the newer columns gets
+    them added (old rows keep them blank)."""
     paths.live_tests.mkdir(parents=True, exist_ok=True)
     p = paths.live_tests / f"{category}.csv"
+    if p.exists():
+        with open(p, newline="", encoding="utf-8") as f:
+            header = next(csv.reader(f), [])
+        if header != LIVE_FIELDS:
+            old = read_attempts(p)
+            old[LIVE_FIELDS].to_csv(p, index=False)
     new = not p.exists()
     with open(p, "a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=LIVE_FIELDS)
         if new:
             w.writeheader()
-        w.writerow({"time": datetime.now().isoformat(timespec="seconds"), "tester": tester, "target": target,
-                    "prediction": prediction, "confidence": f"{confidence:.4f}", "correct": int(bool(correct)),
-                    "response_time_ms": f"{response_ms:.1f}"})
+        w.writerow({"time": datetime.now().isoformat(timespec="seconds"), "tester": tester, "tester_hand": tester_hand,
+                    "target": target, "prediction": prediction, "confidence": f"{confidence:.4f}",
+                    "correct": int(bool(correct)), "response_time_ms": f"{response_ms:.1f}",
+                    "model_run_id": model_run_id, "feature_version": feature_version})
+
+
+def read_attempts(path: Path):
+    """The attempts of a live-test file (any version) with every LIVE_FIELDS column; empty if there is none."""
+    import pandas as pd
+    path = Path(path)
+    if not path.exists():
+        return pd.DataFrame(columns=LIVE_FIELDS)
+    df = pd.read_csv(path, dtype=str, keep_default_na=False)
+    for c in LIVE_FIELDS:
+        if c not in df.columns:
+            df[c] = ""
+    df["correct"] = pd.to_numeric(df["correct"], errors="coerce").fillna(0).astype(int)
+    df["confidence"] = pd.to_numeric(df["confidence"], errors="coerce")
+    df["response_time_ms"] = pd.to_numeric(df["response_time_ms"], errors="coerce")
+    df["tester_hand"] = df["tester_hand"].str.strip().str.lower()
+    return df[LIVE_FIELDS + [c for c in df.columns if c not in LIVE_FIELDS]]
 
 
 def is_correct(prediction: str, confidence: float, target: str, threshold: float = 0.70) -> bool:

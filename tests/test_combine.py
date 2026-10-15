@@ -9,7 +9,7 @@ from trainer import dataset as ds
 from trainer import recorder
 from trainer import settings as cfg
 from trainer.combine import Part, combine, default_leave_out, items_of
-from trainer.split import build_split
+from trainer import splits
 from trainer.upload import import_folder
 
 
@@ -79,8 +79,10 @@ def test_combine_merges_reuses_and_keeps_splits(two):
     sc = dict(s, data_dir=str(r.root))
     u = ds.usable_samples(cfg.Paths(sc), r.root, sc)
     assert len(u) == 20 and set(u["sign_id"]) == {"a", "b"}
-    sp = build_split("alphabet", u, signs)
-    assert sp["labels"] == ["a", "b", "j", "z", "none"]
-    assert len(sp["train"]) + len(sp["val"]) + len(sp["test"]) == 20
+    import pandas as pd
+    clips = pd.DataFrame({"file": u["file"], "label": u["sign_id"], "signer": u["signer"]})
+    assert splits.labels_for(["a", "b", "j", "z"], clips) == ["a", "b", "j", "z"]      # no none sample extracted yet
+    sp = splits.random_split(clips, seed=1)
+    assert sum(len(sp[p]) for p in splits.PARTS) == 20
     # the source datasets are untouched
     assert len(ds.kept_rows(up)) == 30 and not (rec / "work").exists()

@@ -131,6 +131,9 @@ def test_loso_rounds_never_train_on_the_held_out_signer(env):
         assert not set(c["train"]) & set(c["val"])
     out = json.loads((E.run_dir(cfg.Paths(), "loso", "cat", res["run_id"]) / "results.json").read_text())
     assert [r["held_out"] for r in out["rounds"]] == ["S1", "S2", "S3"]
+    d = E.run_dir(cfg.Paths(), "loso", "cat", res["run_id"])
+    for name in ("round_accuracy", "confusion_S1", "confusion_S3_normalized"):
+        assert (d / "figures" / f"{name}.png").exists()
 
 
 def test_canonical_mirrors_left_handed_training_clips(env):
@@ -197,6 +200,8 @@ def test_random_split_run_saves_config_and_results(env):
     assert len(out["rounds"]) == 1 and out["summary"]["accuracy"]["sd"] is None
     assert (d / "round_all" / "predictions.csv").exists()
     assert (d / "round_all" / "history.csv").exists()
+    for name in ("confusion_summed", "confusion_summed_normalized", "per_sign_recall", "curves", "handedness"):
+        assert (d / "figures" / f"{name}.png").stat().st_size > 1000
 
 
 def test_v2_runs_predict_on_137_values(env):

@@ -193,7 +193,7 @@ def latest_decisions(paths: cfg.Paths) -> dict[str, dict]:
 
 
 def add_validation(paths: cfg.Paths, source_file: str, decision: str, reason: str, reviewer: str) -> None:
-    if decision not in ("approved", "rejected"):
+    if decision not in ("approved", "rejected", "restored"):
         raise ValueError(decision)
     paths.validation_csv.parent.mkdir(parents=True, exist_ok=True)
     new = not paths.validation_csv.exists()

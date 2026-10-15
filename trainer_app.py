@@ -8,12 +8,10 @@ import streamlit as st
 st.set_page_config(page_title="HUDYAT Trainer", layout="wide", initial_sidebar_state="expanded")
 
 from trainer import jobs  # noqa: E402
-from ui import (common, data_source, p_dataset, p_evaluate, p_export, p_live, p_preprocess, p_settings, p_split,  # noqa: E402
-                p_train, p_validation, state)
+from ui import common, data_source, p_data, p_final, p_live, p_paper, p_preprocess, p_settings, p_test, state  # noqa: E402
 
-RENDER = {"dataset": p_dataset.render, "preprocess": p_preprocess.render, "validation": p_validation.render,
-          "split": p_split.render, "train": p_train.render, "evaluate": p_evaluate.render, "export": p_export.render,
-          "live": p_live.render}
+RENDER = {"data": p_data.render, "preprocess": p_preprocess.render, "test": p_test.render, "final": p_final.render,
+          "live": p_live.render, "paper": p_paper.render}
 ICONS = {state.DONE: ":material/check_circle:", state.READY: ":material/radio_button_unchecked:",
          state.LOCKED: ":material/lock:"}
 STATE_WORD = {state.DONE: "done", state.READY: "ready", state.LOCKED: "locked"}
@@ -49,9 +47,8 @@ def settings_page():
     guarded(p_settings.render)
 
 
-pages = {}
-for i, (key, title) in enumerate(state.STEPS):
-    pages[key] = st.Page(make_page(key), title=f"{title}", url_path=key, default=(key == "dataset"))
+pages = {key: st.Page(make_page(key), title=title, url_path=key, default=(key == "data"))
+         for key, title in state.STEPS}
 pages["settings"] = st.Page(settings_page, title="Settings", url_path="settings")
 nav = st.navigation(list(pages.values()), position="hidden")
 
@@ -59,21 +56,7 @@ with st.sidebar:
     st.html('<div class="sb-title">HUDYAT Trainer</div>'
             '<div class="sb-sub">FSL clips → landmarks → models</div>')
     data_source.switcher("ds_pick")
-    if snap.ok and len(snap.model_cats) > 1:
-        opts = [state.ALL_CATS] + snap.model_cats
-        if "focus_sel" not in st.session_state:
-            saved = snap.settings.get("focus_category")
-            st.session_state.focus_sel = saved if saved in opts else state.ALL_CATS
-        elif st.session_state.focus_sel not in opts:
-            st.session_state.focus_sel = state.ALL_CATS
-        f = st.selectbox("Working on", opts, key="focus_sel",
-                         format_func=lambda c: "All categories" if c == state.ALL_CATS else c,
-                         help="Pick one category to do every step for it alone: extract, split, train, evaluate, "
-                              "export and live-test one model at a time.")
-        if f != (snap.settings.get("focus_category") or state.ALL_CATS):
-            from trainer import settings as _cfg
-            _cfg.save_settings({"focus_category": None if f == state.ALL_CATS else f})
-    states = state.step_states(snap, state.focus(snap))
+    states = state.step_states(snap)
     for i, (key, title) in enumerate(state.STEPS):
         s, reason = states[key]
         with st.container(key=f"step_{s}_{key}"):
@@ -88,8 +71,7 @@ with st.sidebar:
     st.html('<div class="sb-legend">✓ done · ○ ready · locked = an earlier step is needed</div>')
     nxt = state.next_step(states)
     if not snap.ok:
-        st.html('<div class="sb-next">Start here: <b>choose the dataset</b> (a folder or a .zip upload) on '
-                'any page.</div>')
+        st.html('<div class="sb-next">Start here: <b>1. Data</b>, choose the recordings.</div>')
     elif nxt:
         n = [k for k, _ in state.STEPS].index(nxt) + 1
         st.html(f'<div class="sb-next">Next: <b>{n}. {dict(state.STEPS)[nxt]}</b></div>')

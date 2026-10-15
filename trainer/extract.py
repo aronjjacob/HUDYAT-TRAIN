@@ -8,6 +8,7 @@ unless adjusted on the Preprocess page; the values used are stored with every sa
 from __future__ import annotations
 
 import os
+import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from concurrent.futures.process import BrokenProcessPool
 from datetime import datetime
@@ -155,6 +156,13 @@ def run(ctx, reextract_all: bool = False, workers: int | None = None, categories
                      "data_dir": str(data_dir), "thr": thr, "params": params, "params_id": pid})
     index = dict(existing)
     done = failed = low = 0
+    t0 = time.time()
+
+    def eta(n: int) -> str:
+        if n < 3:
+            return ""
+        left = (time.time() - t0) / n * (len(jobs) - n)
+        return f"  ·  about {round(left / 60)} min left" if left >= 90 else "  ·  less than 2 min left"
     dup_lines = []
 
     def handle(r: dict) -> None:
@@ -171,7 +179,7 @@ def run(ctx, reextract_all: bool = False, workers: int | None = None, categories
         index[r["file"]] = r
         if done % 20 == 0 or done == len(jobs):
             ds.write_index(cfg.Paths(s), sorted(index.values(), key=lambda x: x["file"]))
-        ctx.progress(done / len(jobs), f"{done} / {len(jobs)} clips  ·  {r['sign_id']} {r['signer']}",
+        ctx.progress(done / len(jobs), f"{done} / {len(jobs)} clips  ·  {r['sign_id']} {r['signer']}{eta(done)}",
                      done=done, total=len(jobs))
 
     pending = list(jobs)

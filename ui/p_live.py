@@ -1,112 +1,103 @@
-"""Step 8: Live test in its own OpenCV window (webcam), with a results summary."""
+"""Step 5: Live test with the webcam (a window on this computer), and the results of earlier live tests."""
 
 from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
 
-from trainer import recorder
-from trainer import settings as cfg
-from trainer.train import load_labels
+from trainer import live, recorder
+from trainer.final import load_preprocess
 
 from . import data_source, state
 from .common import banner, job_button, job_monitor, note, page_header, pct, section, stats, table
 
 TARGET_MS = 1000
-
-
-def _load(paths, category: str) -> pd.DataFrame:
-    p = paths.live_tests / f"{category}.csv"
-    if not p.exists():
-        return pd.DataFrame()
-    df = pd.read_csv(p, dtype={"tester": str, "target": str, "prediction": str})
-    df["correct"] = pd.to_numeric(df["correct"], errors="coerce").fillna(0).astype(int)
-    df["response_time_ms"] = pd.to_numeric(df["response_time_ms"], errors="coerce")
-    return df
+HANDS = {"right": "Right", "left": "Left"}
 
 
 def render(snap: state.Snapshot) -> None:
-    page_header("Step 8", "Live Test",
+    page_header("Step 5", "Live test",
                 "Opens a camera window that finds each sign by itself (hands up, sign, hands down) and shows the "
-                "model's top 3 guesses. Test mode scores a tester against a target sign.")
+                "model's top 3 guesses. Test mode scores a tester on target signs and saves every attempt.")
     if not snap.ok:
         data_source.missing(snap)
         return
-    if not snap.trained:
-        banner("info", "No trained model yet.", "Train a model first (step 5).")
-        st.button("Start live test", key="lv_start_locked", type="primary", disabled=True)
+    if not snap.finals:
+        banner("info", "No final model yet.", "Train one on step 4 (Final model). This step unlocks afterwards.")
         return
     s = snap.settings
+    c1, c2 = st.columns(2)
+    cat = state.pick_category(snap.finals, "live", label="Model", box=c1)
+    pre = load_preprocess(snap.paths.model_dir(cat)) or {}
+    labels = pre.get("labels") or []
+    mode = c2.radio("Mode", ["free", "test"], horizontal=True, key="lv_mode",
+                    format_func=lambda m: {"free": "Free (just show guesses)", "test": "Test (score a tester)"}[m])
+    c1, c2, c3 = st.columns([2, 1.4, 1.6])
+    tester = c1.text_input("Tester name", key="lv_tester", placeholder="e.g. T1 or a name")
+    tester_hand = c2.radio("Tester's signing hand", list(HANDS), format_func=HANDS.get, horizontal=True,
+                           key="lv_tester_hand", help="Saved with every attempt, so left-handed results can be "
+                                                       "reported separately.")
+    default_hand = s.get("default_hand") or "auto"
+    hand = c3.radio("Hand setting in the window", ["auto", "same"], horizontal=True, key="lv_hand",
+                    index=0 if default_hand == "auto" else 1,
+                    format_func=lambda h: {"auto": "Auto (detect per sign)", "same": "Use the tester's hand"}[h],
+                    help="Left-handed signing is mirrored into the right-handed form the model learned. Press H in "
+                         "the window to change it.")
+    if not pre.get("handedness", {}).get("canonical", True):
+        note("This model was trained without the canonical hand, so the window shows signs as recorded.")
+    args = ["--category", cat, "--mode", mode, "--tester-hand", tester_hand,
+            "--hand", "auto" if hand == "auto" else tester_hand]
+    reason = None
+    if mode == "test":
+        c1, c2 = st.columns([2, 1])
+        target = c1.selectbox("First target sign", labels, key="lv_target",
+                              help="In the window, N moves to the next sign and a click on the sign list picks one.")
+        trials = c2.number_input("Trials", 1, 500, 25, key="lv_trials")
+        if not tester.strip():
+            reason = "Type the tester's name first."
+        args += ["--tester", tester.strip(), "--target", target, "--trials", str(int(trials))]
+    elif tester.strip():
+        args += ["--tester", tester.strip()]
     rec = recorder.recorder_camera_settings(snap.data_dir)
     cam = s.get("camera") if s.get("camera") is not None else rec.get("camera", 0)
     be = s.get("backend") or rec.get("backend", "msmf")
-
-    c1, c2 = st.columns([2, 3])
-    f = state.focus(snap)
-    if f != state.ALL_CATS and f not in snap.trained:
-        banner("info", f"{f} has no trained model yet.", "Train it first (step 5). This step unlocks afterwards.")
-        return
-    cat = state.page_category(snap, "Model", snap.trained, key="lv_cat", container=c1)
-    mode = c2.radio("Mode", ["Free", "Test"], horizontal=True, key="lv_mode",
-                    help="Free: just shows predictions. Test: counts correct attempts for one target sign.")
-    labels = load_labels(snap.paths.model_dir(cat))
-    args = ["--category", cat]
-    reason = None
-    if mode == "Test":
-        c1, c2, c3 = st.columns([2, 2, 1])
-        tester = c1.text_input("Tester name", key="lv_tester")
-        target = c2.selectbox("Target sign", labels, key="lv_target")
-        trials = c3.number_input("Trials", 1, 200, 25, key="lv_trials")
-        if not tester.strip():
-            reason = "Type the tester's name first."
-        args += ["--mode", "test", "--tester", tester.strip(), "--target", target, "--trials", str(int(trials))]
     args += ["--camera", str(int(cam)), "--backend", be]
-    job_button("live", "Start live test", args, reason, key="lv_start")
+    job_button("live", "Start", args, reason, key="lv_start")
     thr = float(s.get("confidence_threshold", 0.7))
-    note(f"Camera {cam} ({be}) — change it in Settings. A window opens on this computer; press Q or close it to stop. "
-         f"An attempt counts as correct when the top guess is the target with at least {thr:.0%} confidence. "
-         f"Below that the window says 'Not sure, try again'.")
+    note(f"A window opens on this computer (camera {cam}, change it in Settings). Keys: Space start / pause, N next "
+         f"sign, H hand, M mode, Q quit; every key also has a button. An attempt is correct when the top guess is the "
+         f"target with at least {thr:.0%} confidence; below that the window says “Not sure, try again”.")
     job_monitor("live")
+    results(snap, cat)
 
-    section("Live results", "work/live_tests/<category>.csv, Test mode only")
-    df = _load(snap.paths, cat)
+
+def results(snap: state.Snapshot, cat: str) -> None:
+    section("Live results", "Test mode attempts")
+    df = live.read_attempts(snap.paths.live_tests / f"{cat}.csv")
     if df.empty:
-        note(f"No test-mode attempts for {cat} yet.")
-    else:
-        n = len(df)
-        acc = df["correct"].mean()
-        rt = df["response_time_ms"].mean()
-        within = (df["response_time_ms"] <= TARGET_MS).mean()
-        stats([("Attempts", n, ""), ("Live accuracy", pct(acc), "ok" if acc >= 0.85 else "warn"),
-               ("Mean response time", f"{rt:.0f} ms", "ok" if rt <= TARGET_MS else "err"),
-               ("Within 1 second", pct(within, 0), ""), ("Testers", df["tester"].nunique(), "")])
+        note(f"No Test-mode attempts for {cat} yet.")
+        return
+    acc = df["correct"].mean()
+    rt = df["response_time_ms"].mean()
+    within = (df["response_time_ms"] <= TARGET_MS).mean()
+    stats([("Attempts", len(df), ""), ("Live accuracy", pct(acc), "ok" if acc >= 0.85 else "warn"),
+           ("Mean response time", f"{rt:.0f} ms", "ok" if rt <= TARGET_MS else "err"),
+           ("Within 1 second", pct(within, 0), ""), ("Testers", df["tester"].nunique(), "")])
+    c1, c2 = st.columns([3, 2], gap="medium")
+    with c1:
         rows, classes = [], {}
         for i, (t, g) in enumerate(df.groupby("target", sort=True)):
             m = g["response_time_ms"].mean()
-            rows.append({"Target sign": t, "Attempts": len(g), "Correct": int(g["correct"].sum()),
-                         "Accuracy": pct(g["correct"].mean()), "Mean response": f"{m:.0f} ms",
-                         "Most common guess": g["prediction"].mode().iat[0]})
+            rows.append({"Sign": t, "Attempts": len(g), "Accuracy": pct(g["correct"].mean()),
+                         "Mean response": f"{m:.0f} ms", "Most common guess": g["prediction"].mode().iat[0]})
             classes[(i, "Mean response")] = "ok" if m <= TARGET_MS else "err"
-        table(pd.DataFrame(rows), numeric=["Attempts", "Correct", "Accuracy", "Mean response"], classes=classes)
-
-    section("All categories", f"compare with the SENYAS benchmark's live accuracy; response-time target {TARGET_MS} ms")
-    rows = []
-    for c in snap.live_cats:
-        d = _load(snap.paths, c)
-        if d.empty:
-            continue
-        rows.append({"Category": c, "Attempts": len(d), "Signs tested": d["target"].nunique(),
-                     "Live accuracy": pct(d["correct"].mean()), "Mean response": f"{d['response_time_ms'].mean():.0f} ms",
-                     "Within 1 s": pct((d["response_time_ms"] <= TARGET_MS).mean(), 0)})
-    bench = s.get("senyas_live_accuracy")
-    if rows:
-        table(pd.DataFrame(rows), numeric=["Attempts", "Signs tested", "Live accuracy", "Mean response", "Within 1 s"])
-    else:
-        note("No live tests yet.")
-    c1, _ = st.columns([1, 2])
-    b = c1.number_input("SENYAS benchmark live accuracy (%)", 0.0, 100.0, float(bench or 0.0), 0.1, key="lv_bench",
-                        help="Typed in once from the SENYAS paper, for comparison.")
-    if b != float(bench or 0.0):
-        cfg.save_settings({"senyas_live_accuracy": b})
-    if b and rows:
-        note(f"SENYAS benchmark: {b:.1f}% live accuracy.")
+        table(pd.DataFrame(rows), numeric=["Attempts", "Accuracy", "Mean response"], classes=classes)
+    with c2:
+        rows = []
+        for h, g in df.groupby(df["tester_hand"].replace("", "not recorded"), sort=True):
+            rows.append({"Tester's hand": h.capitalize(), "Testers": g["tester"].nunique(), "Attempts": len(g),
+                         "Accuracy": pct(g["correct"].mean())})
+        table(pd.DataFrame(rows), numeric=["Testers", "Attempts", "Accuracy"])
+        if not (df["tester_hand"] == "left").any():
+            note("No left-handed testers yet. Mirrored clips only simulate them; real left-handed testers are "
+                 "needed for the paper.")

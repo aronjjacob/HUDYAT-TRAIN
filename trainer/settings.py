@@ -20,7 +20,6 @@ MODEL_PATH = PROJECT_DIR / "models" / "hand_landmarker.task"
 MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 
 SIGNERS = ("S1", "S2", "S3", "S4", "S5", "S6", "S7")
-SPLIT_SIGNERS = {"train": ("S1", "S2", "S3", "S4"), "val": ("S5",), "test": ("S6", "S7")}
 NONE_CATEGORY = "none"
 NONE_SIGN = "none"
 EXCLUDED_CATEGORIES = ("alphabet_static_test",)   # test set of the separate static A-Y photo model
@@ -32,6 +31,7 @@ DEFAULTS = {
     "camera": None,                 # None = use the recorder's settings.json
     "backend": None,
     "confidence_threshold": 0.70,   # live test: below this shows "Not sure, try again"
+    "default_hand": "auto",         # live test: the tester's hand (right / left / auto)
 }
 
 

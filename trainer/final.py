@@ -80,8 +80,8 @@ def run(ctx, category: str, from_run: str | None = None, opts: dict | None = Non
     h = fitted.history
     E._write_history(out / "history.csv", h)
     if h.get("loss"):
-        from .charts import training_plot
-        training_plot(h, out / "training_plot.png", f"{category}: final model")
+        from .figures import curves
+        curves({"final": h}, out / "training_plot")
     (out / "labels.json").write_text(json.dumps(labels, indent=2), encoding="utf-8")
     from .train import versions
     vl = h.get("val_loss") or []

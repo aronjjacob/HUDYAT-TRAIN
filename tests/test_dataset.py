@@ -165,3 +165,13 @@ def test_extraction_survives_a_crashed_helper(env, monkeypatch):
     assert r["extracted"] == len(ds.kept_rows(env)) and CrashingPool.calls == 2
     idx = ds.read_index(cfg.Paths())
     assert len(idx) == len(ds.kept_rows(env))
+
+
+def test_restore_undoes_a_reject(env):
+    paths = cfg.Paths()
+    f = "dataset/raw/colors/red/S1/red_S1_01.mp4"
+    ds.add_validation(paths, f, "rejected", "hand out of frame", "tester")
+    assert f in ds.rejected_files(paths)
+    ds.add_validation(paths, f, "restored", "", "tester")
+    assert f not in ds.rejected_files(paths)
+    assert ds.latest_decisions(paths)[f]["decision"] == "restored"
