@@ -234,3 +234,72 @@ def run_figures(d: Path, results: dict) -> list[Path]:
                               s["mean"], s["sd"], f / "round_accuracy")
     out += handedness(results["handedness"], f / "handedness")
     return out
+
+
+def stacked_bars(categories: list[str], stacks: dict[str, list[float]], path: Path, ylabel: str, xlabel: str = "",
+                 **kw) -> list[Path]:
+    """Stacked bars (e.g. clips per sign, one stack per signer): accent first, then greys."""
+    style()
+    palette = [ACCENT, "#5B7FBF", ACCENT_LIGHT, GREY, "#ABABAB", GREY_LIGHT, "#E2E2DE"]
+    fig, ax = plt.subplots(figsize=(WIDTH, 2.8))
+    x = np.arange(len(categories))
+    bottom = np.zeros(len(categories))
+    for i, (name, vals) in enumerate(stacks.items()):
+        ax.bar(x, vals, bottom=bottom, color=palette[i % len(palette)], width=0.7, label=name, zorder=2)
+        bottom += np.asarray(vals, float)
+    ax.set_xticks(x, categories, rotation=45 if len(categories) > 6 else 0,
+                  ha="right" if len(categories) > 6 else "center")
+    ax.set_ylabel(ylabel)
+    if xlabel:
+        ax.set_xlabel(xlabel)
+    ax.grid(axis="x", visible=False)
+    ax.legend(loc="lower right", bbox_to_anchor=(1.0, 1.0), ncol=min(7, len(stacks)), borderaxespad=0.2)
+    return save(fig, path, **kw)
+
+
+def histogram(values, path: Path, xlabel: str, line: float | None = None, line_label: str = "",
+              bins: int = 20, ylabel: str = "Count", percent_x: bool = False, **kw) -> list[Path]:
+    style()
+    fig, ax = plt.subplots(figsize=(WIDTH * 0.75, 2.5))
+    ax.hist(np.asarray(values, float), bins=bins, color=ACCENT, edgecolor="white", linewidth=0.6, zorder=2)
+    if line is not None:
+        ax.axvline(line, color=TEXT, lw=0.9, ls=(0, (4, 3)), zorder=3, label=line_label or None)
+        if line_label:
+            ax.legend(loc="lower right", bbox_to_anchor=(1.0, 1.0), borderaxespad=0.2)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    if percent_x:
+        _pct_axis(ax, "x")
+    ax.grid(axis="x", visible=False)
+    return save(fig, path, **kw)
+
+
+def bars(names: list[str], values: list[float], path: Path, ylabel: str, xlabel: str = "", line: float | None = None,
+         line_label: str = "", errors: list | None = None, highlight: list[bool] | None = None, **kw) -> list[Path]:
+    """Simple bars in %, optional error bars, reference line and highlighted bars (accent; the rest grey)."""
+    style()
+    fig, ax = plt.subplots(figsize=(min(WIDTH, 1.8 + 0.55 * len(names)), 2.6))
+    x = np.arange(len(names))
+    colors = [ACCENT if (highlight is None or h) else GREY for h in (highlight or [True] * len(names))]
+    err = [e if e is not None else 0 for e in errors] if errors else None
+    ax.bar(x, values, color=colors, width=0.6, zorder=2)
+    if errors:                                      # error bars only where there is an SD
+        ex = [i for i, e in enumerate(errors) if e is not None]
+        if ex:
+            ax.errorbar(ex, [values[i] for i in ex], yerr=[errors[i] for i in ex], fmt="none", ecolor=TEXT,
+                        elinewidth=0.8, capsize=3, zorder=3)
+    for i, v in enumerate(values):
+        top = v + (err[i] if err else 0)
+        ax.text(i, top + 0.02, f"{v:.0%}", ha="center", va="bottom", fontsize=FONT_SIZE - 2, color=MUTED)
+    if line is not None:
+        ax.axhline(line, color=TEXT, lw=0.9, ls=(0, (4, 3)), zorder=3, label=line_label or None)
+        if line_label:
+            ax.legend(loc="lower right", bbox_to_anchor=(1.0, 1.0), borderaxespad=0.2)
+    ax.set_xticks(x, names, rotation=45 if len(names) > 6 else 0, ha="right" if len(names) > 6 else "center")
+    ax.set_ylim(0, 1.15)
+    ax.set_ylabel(ylabel)
+    if xlabel:
+        ax.set_xlabel(xlabel)
+    _pct_axis(ax)
+    ax.grid(axis="x", visible=False)
+    return save(fig, path, **kw)

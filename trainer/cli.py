@@ -7,6 +7,7 @@ so every step can also run without the UI:
   python experiment.py --resume RUN_ID
   python train.py --category C [--from-run RUN_ID]                      (the final model)
   python export_tfjs.py --category C|all
+  python paper.py --category C                                         (figures + tables for the paper)
   python live_test.py --category C [--mode test --tester T --tester-hand right|left --target SIGN --trials 25]
 """
 
@@ -64,6 +65,8 @@ def main(job: str, argv: list[str] | None = None) -> int:
         p.add_argument("--from-run", help="use the settings of this test run")
     elif job == "export":
         p.add_argument("--category", nargs="+", required=True)
+    elif job == "paper":
+        p.add_argument("--category", required=True)
     elif job == "live":
         p.add_argument("--category", required=True)
         p.add_argument("--mode", choices=["free", "test"], default="free")
@@ -110,6 +113,9 @@ def main(job: str, argv: list[str] | None = None) -> int:
         elif job == "train":
             from . import final
             r = jobs.run_job("train", final.run, a.category, from_run=a.from_run)
+        elif job == "paper":
+            from . import paper
+            r = jobs.run_job("paper", paper.run, a.category)
         elif job == "export":
             from . import tfjs_export
             r = jobs.run_job("export", tfjs_export.run, _categories(a.category, trained_only=True))
