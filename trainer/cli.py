@@ -68,6 +68,9 @@ def main(job: str, argv: list[str] | None = None) -> int:
         p.add_argument("--category", required=True)
         p.add_argument("--mode", choices=["free", "test"], default="free")
         p.add_argument("--tester", default="")
+        p.add_argument("--tester-hand", choices=["right", "left"], default="right")
+        p.add_argument("--hand", choices=["right", "left", "auto"], help="hand setting (default: Settings)")
+        p.add_argument("--screenshot", help=argparse.SUPPRESS)     # hidden: save the screens for the docs
         p.add_argument("--target", default="")
         p.add_argument("--trials", type=int, default=25)
         p.add_argument("--camera", type=int)
@@ -112,9 +115,10 @@ def main(job: str, argv: list[str] | None = None) -> int:
             r = jobs.run_job("export", tfjs_export.run, _categories(a.category, trained_only=True))
         else:
             from . import live_window
-            r = jobs.run_job("live", live_window.run, a.category, mode=a.mode, tester=a.tester, target=a.target,
-                             trials=a.trials, camera=a.camera, backend=a.backend, video=a.video,
-                             headless=a.headless)
+            r = jobs.run_job("live", live_window.run, a.category, mode=a.mode, tester=a.tester,
+                             tester_hand=a.tester_hand, target=a.target, trials=a.trials, hand=a.hand,
+                             camera=a.camera, backend=a.backend, video=a.video, headless=a.headless,
+                             screenshot=a.screenshot)
     except PlainError as e:
         jobs.fail_before_start(job, e)
         print(f"\nERROR: {e.message}\n{e.hint}", file=sys.stderr)

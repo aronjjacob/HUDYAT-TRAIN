@@ -85,26 +85,46 @@ class LiveSegmenter:
 
 
 class Classifier:
+    """The final model of a category, used exactly as its preprocess.json says (the browser app does the same):
+    rich frames -> sign window (6.4) -> 32 frames -> canonical hand (Right / Left / Auto) -> feature version."""
+
     def __init__(self, model_dir: Path, threshold: float = 0.70) -> None:
+        import json
+
+        from .dataset import PlainError
+        model_dir = Path(model_dir)
+        pre = model_dir / "preprocess.json"
+        if not pre.exists():
+            raise PlainError("This model was trained before v2 and has no preprocess.json.",
+                             "Train the final model again on page 4, then start the live test.")
         import keras
+
         from .model import fast_predict
         from .train import load_labels
-        self.model = keras.models.load_model(Path(model_dir) / "model.keras")
+        self.pre = json.loads(pre.read_text(encoding="utf-8"))
+        self.model = keras.models.load_model(model_dir / "model.keras")
         self.predict = fast_predict(self.model)                          # compiled + warmed up
         self.labels = load_labels(model_dir)
         self.threshold = threshold
-        import json
-        conf = Path(model_dir) / "config.json"
-        self.params = json.loads(conf.read_text(encoding="utf-8")).get("preprocess") if conf.exists() else None
+        self.version = int(self.pre.get("feature_version", 1))
+        self.canonical = bool(self.pre.get("handedness", {}).get("canonical", False))
+        self.model_run_id = self.pre.get("model_run_id", "")
+        keys = ("trim_margin_s", "trim_min_frames", "min_hand_detection_confidence", "min_hand_presence_confidence",
+                "min_tracking_confidence")
+        self.params = {k: self.pre[k] for k in keys} if all(k in self.pre for k in keys) else None
 
-    def classify(self, window: Window) -> dict:
+    def classify(self, window: Window, hand: str = "auto") -> dict:
+        """hand: right / left / auto (the tester's hand setting). Returns the top 3 and the hand that was used."""
+        from .features import canonical, derive, resolve_hand
         sample, start, end, hdr, _ = window_and_sample(window.frames, window.counts, window.fps, params=self.params)
-        prob = self.predict(sample[None])[0]
+        used = resolve_hand(sample, hand) if self.canonical else "right"
+        x = canonical(sample, used) if self.canonical else sample
+        prob = self.predict(derive(x, self.version)[None])[0]
         order = np.argsort(prob)[::-1][:3]
         top = [(self.labels[i], float(prob[i])) for i in order]
         return {"top3": top, "prediction": top[0][0], "confidence": top[0][1],
                 "sure": top[0][1] >= self.threshold, "trim": (start, end), "n_frames": len(window.frames),
-                "hand_detect_rate": hdr, "sample": sample}
+                "hand_detect_rate": hdr, "hand_used": used, "sample": sample}
 
 
 def save_attempt(paths: cfg.Paths, category: str, tester: str, tester_hand: str, target: str, prediction: str,
