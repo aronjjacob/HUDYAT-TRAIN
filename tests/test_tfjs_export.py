@@ -56,3 +56,15 @@ def tfjs_predict(mj, X, tmp_path):
 def test_real_tfjs_matches_keras(exported, tmp_path):
     model, X, mj = exported
     np.testing.assert_allclose(tfjs_predict(mj, X, tmp_path), model.predict(X, verbose=0), atol=1e-4)
+
+
+def test_v2_model_with_137_inputs_exports_and_matches(tmp_path):
+    model = build_model(3, input_dim=137)
+    rng = np.random.default_rng(1)
+    X = rng.normal(size=(16, 32, 137)).astype(np.float32)
+    model.fit(X, np.eye(3)[rng.integers(0, 3, 16)], epochs=1, verbose=0)
+    mj = write_tfjs(model, ["a", "b", "c"], tmp_path / "tfjs")
+    topo = json.loads(mj.read_text())["modelTopology"]
+    assert topo["config"]["layers"][0]["config"]["batch_input_shape"] == [None, 32, 137]
+    topo, w = read_tfjs(mj)
+    np.testing.assert_allclose(forward_numpy(topo, w, X[:4]), model.predict(X[:4], verbose=0), atol=1e-5)

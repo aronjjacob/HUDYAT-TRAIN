@@ -118,6 +118,38 @@ def npy_rel_path(row) -> str:
     return f"landmarks/{row['category']}/{row['sign_id']}/{row['signer']}/{stem}.npy"
 
 
+HANDS = ("right", "left")
+
+
+def signer_hands(data_dir: Path) -> dict[str, str]:
+    """{signer: "right" | "left"} from signers.csv (column `hand`, or `signing_hand`)."""
+    path = Path(data_dir) / "signers.csv"
+    out: dict[str, str] = {}
+    if path.exists():
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            for row in csv.DictReader(f):
+                code = (row.get("code") or row.get("signer") or "").strip()
+                hand = (row.get("hand") or row.get("signing_hand") or "").strip().lower()
+                if code and hand in HANDS:
+                    out[code] = hand
+    return out
+
+
+def clip_hands(data_dir: Path) -> dict[str, str]:
+    """{file_path: "right" | "left"}: the clip's `signing_hand` in metadata.csv, else its signer's hand in
+    signers.csv, else right (photos are always stored as a right hand)."""
+    meta = read_metadata(data_dir)
+    by_signer = signer_hands(data_dir)
+    out = {}
+    if meta.empty:
+        return out
+    col = meta["signing_hand"].str.strip().str.lower() if "signing_hand" in meta.columns else None
+    for i, r in meta.iterrows():
+        h = col[i] if col is not None else ""
+        out[r["file_path"]] = h if h in HANDS else by_signer.get(r["signer"], "right")
+    return out
+
+
 # ----------------------------------------------------------------------------
 # landmarks_index.csv
 # ----------------------------------------------------------------------------

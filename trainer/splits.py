@@ -41,12 +41,12 @@ def _groups(df: pd.DataFrame) -> dict[str, list[dict]]:
 
 def _assign(groups: dict[str, list[dict]], fractions: tuple[float, ...], names: tuple[str, ...],
             rng: np.random.Generator) -> dict[str, list[dict]]:
-    """Shuffle the groups of one sign and fill the sets in order by clip count (cumulative fractions).
+    """Shuffle the groups of one sign and fill the sets in order by clip count (cumulative fractions, rounded).
     With at least as many groups as sets, every set gets at least one group."""
     keys = sorted(groups)
     rng.shuffle(keys)
     total = sum(len(groups[k]) for k in keys)
-    bounds = np.cumsum(fractions)[:-1] * total
+    bounds = np.floor(np.cumsum(fractions)[:-1] * total + 0.5 + 1e-9)       # set sizes rounded half up
     chosen, done = [], 0
     for k in keys:
         chosen.append(names[int(np.searchsorted(bounds, done, side="right"))])
@@ -102,6 +102,19 @@ def loso_rounds(clips: pd.DataFrame, seed: int, val_fraction: float = LOSO_VAL) 
         rounds.append({"held_out": held, "train": sorted(train, key=lambda it: it["file"]),
                        "val": sorted(val, key=lambda it: it["file"]), "test": _items(test)})
     return rounds
+
+
+def train_val_split(clips: pd.DataFrame, seed: int, val_fraction: float = LOSO_VAL) -> dict:
+    """The final model: every clip, with a seeded, stratified share held back for early stopping."""
+    rng = np.random.default_rng(int(seed))
+    train: list[dict] = []
+    val: list[dict] = []
+    for label in sorted(clips["label"].unique()):
+        parts = _assign(_groups(clips[clips["label"] == label]), (1 - val_fraction, val_fraction), ("train", "val"),
+                        rng)
+        train += parts["train"]
+        val += parts["val"]
+    return {"train": sorted(train, key=lambda it: it["file"]), "val": sorted(val, key=lambda it: it["file"])}
 
 
 def labels_for(signs: list[str], clips: pd.DataFrame) -> list[str]:

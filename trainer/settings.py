@@ -118,6 +118,8 @@ class Paths:
         self.summary_csv = self.reports / "summary.csv"
         self.validation_csv = self.work / "validation.csv"
         self.live_tests = self.work / "live_tests"
+        self.experiments = self.work / "experiments"          # Test 1 / Test 2 runs: <test>/<category>/<run_id>/
+        self.paper = self.work / "paper"                      # figures and tables for the paper
         self.jobs = self.work / "jobs"
         self.lock = work_root(settings) / "job.lock"        # one job at a time, whatever the dataset
         self.preview_cache = self.work / "preview_cache"

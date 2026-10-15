@@ -221,31 +221,42 @@ def forward_numpy(topology: dict, weights: dict[str, np.ndarray], x: np.ndarray)
 
 
 def export_category(ctx, category: str, n_check: int = 16) -> dict:
+    """Write the final model of `category` as TF.js + labels.json + preprocess.json, and check it against Keras."""
+    import csv
     import keras
-    from .split import load_split
-    from .train import load_labels, model_exists
-    from .model import load_samples
+    from . import experiments as E
+    from .features import derive
+    from .train import load_config, load_labels, model_exists
     paths = cfg.Paths()
     if not model_exists(paths, category):
-        raise ds.PlainError(f"No trained model for '{category}'.", "Run step 5 (Train) first.")
+        raise ds.PlainError(f"No final model for '{category}'.", "Train it first on page 4 (Final model).")
     mdir = paths.model_dir(category)
+    pre = mdir / "preprocess.json"
+    conf = load_config(paths, category) or {}
+    if not pre.exists() or "feature_version" not in conf:
+        raise ds.PlainError(f"The model of '{category}' was trained before v2 and has no preprocess.json.",
+                            "Train the final model again on page 4, then export.")
     labels = load_labels(mdir)
     model = keras.models.load_model(mdir / "model.keras")
     mj = write_tfjs(model, labels, mdir / "tfjs")
-    from . import recorder
-    from .train import load_config
-    pre = (load_config(paths, category) or {}).get("preprocess") or recorder.default_params()
-    (mdir / "tfjs" / "preprocess.json").write_text(json.dumps(
-        {"frames": 32, "features_per_frame": 128, **pre, "recorder_values": recorder.is_default(pre),
-         "note": "Build the 32 x 128 input exactly as in README section 6 of the data-collection folder, "
-                 "with these trim and MediaPipe values."}, indent=2), encoding="utf-8")
-    # check: real samples if available (test, else val, else train), else random
-    sp = load_split(paths, category) or {}
-    items = (sp.get("test") or sp.get("val") or sp.get("train") or [])[:n_check]
-    if items:
-        X, _ = load_samples(paths.work, items, labels)
+    shutil.copy2(pre, mdir / "tfjs" / "preprocess.json")
+    # check on real validation clips of the final model (in the form the model gets), else random input
+    version = int(conf["feature_version"])
+    items = []
+    tf_csv = mdir / "train_files.csv"
+    if tf_csv.exists():
+        with open(tf_csv, newline="", encoding="utf-8") as f:
+            items = [r for r in csv.DictReader(f) if r["set"] == "val"][:n_check]
+    try:
+        X, _ = E.load_rich(paths.work, items, labels) if items else (None, None)
+    except (ds.PlainError, OSError):
+        X = None
+    if X is not None and len(X):
+        if conf["opts"].get("canonical", True):
+            X = E.to_canonical(X, [it["hand"] for it in items])
+        X = derive(X, version)
     else:
-        X = np.random.default_rng(0).normal(size=(n_check, 32, 128)).astype(np.float32)
+        X = np.random.default_rng(0).normal(size=(n_check, 32, int(model.input_shape[-1]))).astype(np.float32)
     keras_p = model.predict(X, verbose=0)
     topo, w = read_tfjs(mj)
     np_p = forward_numpy(topo, w, X)
@@ -253,7 +264,8 @@ def export_category(ctx, category: str, n_check: int = 16) -> dict:
     same_top1 = float((keras_p.argmax(1) == np_p.argmax(1)).mean())
     ok = max_diff < 1e-4 and same_top1 == 1.0
     check = {"category": category, "date": datetime.now().isoformat(timespec="seconds"), "n_samples": len(X),
-             "max_abs_diff": max_diff, "same_top1": same_top1, "ok": ok,
+             "max_abs_diff": max_diff, "same_top1": same_top1, "ok": ok, "feature_version": version,
+             "model_run_id": conf.get("model_run_id"),
              "method": "numpy forward pass from model.json + weights vs Keras"}
     (mdir / "tfjs" / "verify.json").write_text(json.dumps(check, indent=2), encoding="utf-8")
     ctx.log(f"[{category}] exported to {mdir / 'tfjs'}; check: max diff {max_diff:.2e}, "

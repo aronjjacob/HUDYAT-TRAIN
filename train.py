@@ -1,4 +1,4 @@
-"""HUDYAT Trainer: train step from the command line (the app's button runs the same code).
+"""HUDYAT Trainer: train the final model from the command line (the app's button runs the same code).
 Usage: python train.py --help
 """
 

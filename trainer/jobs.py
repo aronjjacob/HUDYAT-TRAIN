@@ -25,9 +25,9 @@ from pathlib import Path
 from . import settings as cfg
 from .dataset import PlainError
 
-JOBS = ("extract", "split", "train", "evaluate", "export", "live")
-JOB_TITLES = {"extract": "Extraction", "split": "Split", "train": "Training", "evaluate": "Evaluation",
-              "export": "Export", "live": "Live test"}
+JOBS = ("extract", "experiment", "train", "export", "live", "paper")
+JOB_TITLES = {"extract": "Extraction", "experiment": "Model test", "train": "Final model training",
+              "export": "Export", "live": "Live test", "paper": "Figure generation"}
 TOKEN_ENV = "HUDYAT_JOB_TOKEN"
 STALE_NO_PID_S = 60
 
