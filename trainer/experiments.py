@@ -341,7 +341,7 @@ def run(ctx, test: str | None = None, category: str | None = None, opts: dict | 
         _json(d / "state.json", {"state": "stopped", "t": time.time()})
         raise
     m, sd = results["summary"]["accuracy"]["mean"], results["summary"]["accuracy"]["sd"]
-    msg = (f"{SHORT[test]} on {category} finished: accuracy {m:.1%}" + (f" ± {sd:.1%}" if sd is not None else "")
+    msg = (f"{SHORT[test]} on {category} (features v{o['feature_version']}) finished: accuracy {m:.1%}" + (f" ± {sd:.1%}" if sd is not None else "")
            + f" ({'PASS' if results['pass'] else 'FAIL'}).")
     ctx.log(msg)
     return {"message": msg, "run_id": conf["run_id"], "dir": str(d)}
