@@ -304,7 +304,7 @@ def run(ctx, test: str | None = None, category: str | None = None, opts: dict | 
         rid = new_run_id(paths, test, category, o["feature_version"])
         d = run_dir(paths, test, category, rid)
         conf = {"run_id": rid, "test": test, "test_name": TESTS[test], "category": category,
-                "created": datetime.now().isoformat(timespec="seconds"), "normalization": F.NORMALIZATION,
+                "created": datetime.now().isoformat(timespec="seconds"), "normalization": F.normalization(o["feature_version"]),
                 "opts": o, "labels": labels, "missing_signs": missing_signs(category, labels, s),
                 "signers": real_signers(clips) or sorted(set(clips["signer"])),
                 "hands": {g: sorted(set(clips[clips["signer"] == g]["hand"])) for g in sorted(set(clips["signer"]))},

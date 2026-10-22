@@ -143,8 +143,11 @@ Each sample stores 136 values per frame (the 128 of the recorder format + each h
 and size). The model input is **128 values per frame** (Left 63 + present flag, Right 63 + flag),
 normalized exactly like the HUDYAT app does it (`hand-relative-v1`: per hand, relative to the wrist,
 divided by the 2D wrist → middle-finger MCP length), so a model trained here sees the same numbers
-in the app. There is one feature version (v1); the exact definition and a JavaScript reference are in
-[`docs/FEATURES.md`](docs/FEATURES.md).
+in the app. Two feature versions (*Model input* in the training settings, `--feature-version`): **v1**
+(`hand-relative-v1`, the wrist is always 0) and **v2** (`hand-relative-sequence-v1`, the format of Russel's
+trainer: v1 plus the wrist's movement since the sign started). Both come from the stored samples, so switching
+needs no new extraction; compare them with the same seed. The exact definitions and a JavaScript reference are
+in [`docs/FEATURES.md`](docs/FEATURES.md).
 
 ### 6.2 Training
 

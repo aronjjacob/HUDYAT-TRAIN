@@ -125,3 +125,30 @@ def test_paper_problem_never_undoes_the_training(env, monkeypatch):
     res = final.run_many(ctx, ["cat"], opts={"epochs": 2}, fit=FakeFit())
     assert res["trained"] == ["cat"] and "not made" in res["message"]
     assert any("disk full" in line for line in ctx.lines)
+
+
+def test_preprocess_json_of_a_feature_v2_model(env):
+    final.run(Ctx(), "cat", opts={"feature_version": 2}, fit=FakeFit())
+    p = json.loads((cfg.Paths().model_dir("cat") / "preprocess.json").read_text())
+    conf = json.loads((cfg.Paths().model_dir("cat") / "config.json").read_text())
+    assert p["feature_version"] == conf["feature_version"] == 2
+    assert p["normalization"] == conf["normalization"] == "hand-relative-sequence-v1"
+
+
+def test_cli_passes_the_feature_version(env, monkeypatch):
+    from trainer import cli
+    from trainer import experiments as E2
+    seen = {}
+
+    def fake_run_many(ctx, cats, from_run=None, opts=None, fit=None):
+        seen["train"] = opts
+        return {"message": "ok"}
+
+    def fake_experiment(ctx, test, category, opts):
+        seen["experiment"] = opts
+        return {"message": "ok", "run_id": "x"}
+    monkeypatch.setattr(final, "run_many", fake_run_many)
+    monkeypatch.setattr(E2, "run", fake_experiment)
+    assert cli.main("train", ["--category", "cat", "--feature-version", "2"]) == 0
+    assert cli.main("experiment", ["--test", "random", "--category", "cat", "--feature-version", "2"]) == 0
+    assert seen["train"]["feature_version"] == seen["experiment"]["feature_version"] == 2

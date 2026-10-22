@@ -22,6 +22,12 @@ attempt: *after the sign ends* and *after the hand appears* (the app's "time to 
 
 Letters (the alphabet's hold rule) are not affected.
 
+**Feature v2 models** (`preprocessing.normalization: "hand-relative-sequence-v1"` with
+`preprocessing.wrist_path: "after resampling …"`, docs/FEATURES.md section 2b): cut and resample the raw
+frames with each hand's raw wrist and palm length travelling with it (`resampleSign`'s `extra`), then convert
+the 32 frames (`modelInputSequence`), then mirror a left-handed sign. A v2 model without `wrist_path` (Russel's
+trainer) converts every frame first (the app's `normalizeSequence`) and resamples after.
+
 ## The order of the steps
 
 ```

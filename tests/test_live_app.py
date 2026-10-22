@@ -242,3 +242,26 @@ fs.writeFileSync(process.argv[3], JSON.stringify({windows, clips}));
             assert o[key]["hand"] == info["hand_used"]
             np.testing.assert_allclose(np.array(o[key]["input"]), py, atol=1e-4)
     assert [o["auto"] for o in out["clips"]] == ["right", "left", "right"]      # both hands still: a tie -> right
+
+
+def test_a_feature_v2_model_gets_the_numbers_it_was_trained_on(env):
+    """Live test of a v2 export: the cut window resampled to 32 frames, mirrored if left-handed, then converted,
+    like the stored training samples (not converted per camera frame, see test_features)."""
+    from trainer import final
+    from trainer.landmarks import window_and_sample
+    final.run(Ctx(), "cat", opts={"epochs": 1, "aug_factor": 1, "batch_size": 8, "feature_version": 2})
+    d = cfg.Paths().exports / X.export_category(Ctx(), "cat")["export_name"]
+    r = rich_window(T=50, left=False, move_right=0.01)
+    r[:4] = 0.0                                                # the hand appears after 4 frames
+    for rich, hand in ((r, "right"), (F.mirror(r), "left")):
+        w = window_of(rich)
+        clf = live.AppClassifier(d, "fixed")
+        assert clf.feature_version == 2
+        x, info = clf.model_input(w, "auto")
+        sample = window_and_sample(w.frames, w.counts, w.fps, params=clf.params)[0]
+        assert info["hand_used"] == hand
+        np.testing.assert_allclose(x, X.to_app_layout(F.derive(F.canonical(sample, hand), 2)), atol=1e-5)
+    trainer_clf = live.Classifier(cfg.Paths().model_dir("cat"))
+    assert trainer_clf.feature_version == 2
+    np.testing.assert_allclose(trainer_clf.classify(window_of(r), "right")["top3"][0][1],
+                               live.AppClassifier(d, "fixed").classify(window_of(r), "right")["top3"][0][1], atol=1e-4)

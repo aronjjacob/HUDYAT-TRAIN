@@ -4,9 +4,9 @@ This extends **section 6 of the data collector's README** (the landmark contract
 still holds. This file says what the trainer stores per frame, how the model input is built from it,
 and how left-handed users are handled.
 
-The model input is exactly what the HUDYAT app gives its models (`normalization: "hand-relative-v1"`,
-`client/src/features/fsl-recognition/normalize.ts`), so a model trained here gets the same numbers in the
-app. Every model has a `preprocess.json`; its `handedness` field says whether the frames are mirrored first. `tests/test_features.py` runs the JavaScript at the end of
+The model input is exactly what the HUDYAT app gives its models (`client/src/features/fsl-recognition/normalize.ts`),
+in one of two feature versions: **v1** `"hand-relative-v1"` (section 2) or **v2** `"hand-relative-sequence-v1"`
+(section 2b, the format of Russel's trainer), so a model trained here gets the same numbers in the app. Every model has a `preprocess.json`; its `handedness` field says whether the frames are mirrored first. `tests/test_features.py` runs the JavaScript at the end of
 this file and checks that it gives the same numbers as the trainer.
 
 ---
@@ -32,7 +32,7 @@ Samples are stored **as recorded**. A left-handed signer's sample is not flipped
 
 ## 2. Model input (128 values per frame, the app's "hand-relative-v1")
 
-There is one feature version, **v1**. Per present hand, every landmark minus the wrist, in pixels
+Feature **v1**. Per present hand, every landmark minus the wrist, in pixels
 (`x · W`, `y · H`, `z · W`), divided by the **2D** distance wrist → landmark 9 (x and y only). A hand whose
 2D distance is below `1e-6` counts as absent (63 zeros, flag 0), as in the app.
 
@@ -45,6 +45,25 @@ resample) only by the tiny change of the hand's tilt between two neighbouring fr
 The app stores the two hands at other indices (Left 0–62, Right 63–125, flags 126 and 127). The export
 reorders the model's first layer for that (`trainer/app_export.py`); the trainer itself always uses the
 layout above.
+
+## 2b. Feature v2 ("hand-relative-sequence-v1", the wrist's movement)
+
+v1 makes every frame relative to its own wrist, so the wrist is always 0: the model sees the hand's shape in
+every frame but not where the hand travels (the stroke of a Z). v2 keeps that path:
+
+- Landmarks 1–20 and the flags: exactly v1.
+- Landmark 0 (the wrist), per hand: its raw position (values 128–130 / 131–133) minus its raw position in the
+  hand's **first present frame of the clip**, divided by the **median 2D palm length** of the hand's present
+  frames. The 2D palm length of a frame is `hypot(x₉, y₉) · size` (the stored values are divided by the 3D
+  size, 134 / 135). Absent frames stay 0.
+- A still hand (a photo, or the same frame repeated) has no movement: v2 gives exactly v1.
+
+The trainer computes v2 on the **32 resampled frames** (the stored samples), like every other step of the
+model input. Russel's trainer computes it on every camera frame and resamples after: landmarks 1–20 agree,
+but the wrist path can start up to one 32-frame step later on the resampled frames (they may skip the frame
+where the hand appeared). So a trainer v2 export says `"wrist_path": "after resampling …"` in its
+`preprocessing`, and the app must convert after resampling for it (`tests/test_features.py` measures the
+difference). Mirroring commutes with v2 (section 3), so the order of mirror and v2 does not matter.
 
 ## 3. Mirroring (a left-handed version of a sample)
 
@@ -86,7 +105,7 @@ The hand comes from the app's **Hand** setting: Right, Left or **Auto**. Auto de
 per video frame:  MediaPipe (6.1)  →  136-value frame (section 1)
 per sign window:  6.6 window  →  6.4 trim  →  resample to 32 (section 1 rule)
                   →  if canonical: hand = setting or autoHand(window); if hand is left: mirror
-                  →  modelInput(window)  (section 2)
+                  →  modelInput(window)  (section 2; v2: modelInputSequence(window), section 2b)
                   →  model
 ```
 
@@ -167,6 +186,18 @@ function modelInput(win) {                        // win = 32 frames of 136 valu
     });
     return o;
   });
+}
+
+function modelInputSequence(win) {                // feature v2 (section 2b): modelInput + each wrist's movement
+  const out = modelInput(win);
+  [[0, 63, 128, 134], [64, 127, 131, 135]].forEach(([off, flag, wr, sc]) => {
+    const valid = out.map((f, t) => f[flag] > 0.5 ? t : -1).filter(t => t >= 0);
+    if (!valid.length) return;
+    const s = median(valid.map(t => Math.hypot(win[t][off + 27], win[t][off + 28]) * win[t][sc]));
+    const o = valid[0];
+    for (const t of valid) for (let c = 0; c < 3; c++) out[t][off + c] = (win[t][wr + c] - win[o][wr + c]) / s;
+  });
+  return out;
 }
 
 function mirrorFeatures(frames) {                 // works on 128 or 136 values per frame

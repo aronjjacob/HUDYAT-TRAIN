@@ -217,8 +217,8 @@ def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: s
     paths = cfg.Paths(s)
     mdir = paths.model_dir(category)
     if recognizer == "app":
-        from .app_export import export_name
-        edir = paths.exports / export_name(paths, category, 1)
+        from .app_export import model_export_name
+        edir = paths.exports / model_export_name(paths, category)
         if not (edir / "model.json").exists():
             raise ds.PlainError(f"No app export of '{category}' yet.",
                                 "Export it on the Train model page (Export for the app), then start the live test.")
@@ -351,7 +351,7 @@ def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: s
                 if attempt is not None and attempt.correct is not None:
                     save_attempt(paths, category, tester, tester_hand, attempt.target, attempt.prediction,
                                  attempt.confidence, attempt.correct, attempt.response_ms, clf.model_run_id,
-                                 1, recognizer, capture, r.get("margin"), r.get("time_from_hand_ms"))
+                                 clf.feature_version, recognizer, capture, r.get("margin"), r.get("time_from_hand_ms"))
                     ctx.progress(sess.trial / max(1, sess.trials),
                                  f"Trial {sess.trial} / {sess.trials}: {sess.correct} correct")
             canvas, hitmap = draw_screen(frame, hands, sess, {"category": category, "hands_seen": bool(hands),

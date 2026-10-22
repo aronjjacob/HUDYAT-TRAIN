@@ -249,6 +249,14 @@ def test_random_split_run_saves_config_and_results(env):
         assert (d / "figures" / f"{name}.png").stat().st_size > 1000
 
 
+def test_a_feature_v2_run_records_its_normalization_and_trains_on_v2(env):
+    fit = FakeFit()
+    res = E.run(Ctx(), "random", "cat", {"seed": 5, "feature_version": 2}, fit=fit)
+    conf = json.loads((E.run_dir(cfg.Paths(), "random", "cat", res["run_id"]) / "config.json").read_text())
+    assert conf["opts"]["feature_version"] == 2 and conf["normalization"] == "hand-relative-sequence-v1"
+    assert res["run_id"].endswith("-v2") and E.list_runs(cfg.Paths())[0]["feature_version"] == 2
+
+
 def test_list_runs_for_compare(env):
     E.run(Ctx(), "loso", "cat", {"seed": 3}, fit=FakeFit())
     E.run(Ctx(), "loso", "cat", {"seed": 4}, fit=FakeFit())

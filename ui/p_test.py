@@ -79,10 +79,17 @@ def render(snap: state.Snapshot) -> None:
     compare(shown)
 
 
+FEATURES = {1: "v1 · hand shape (hand-relative-v1)", 2: "v2 · hand shape + wrist movement (hand-relative-sequence-v1)"}
+
+
 def settings_box(snap: state.Snapshot, key: str = "ts", title: str = "Settings for this run") -> list[str]:
     """Training settings as command-line arguments (shared by Test the model and Train model)."""
     with st.expander(title):
         c1, c2 = st.columns(2)
+        features = c1.radio("Model input", [1, 2], key=f"{key}_features", format_func=FEATURES.get,
+                            help="v1: the hand's shape in every frame (the wrist is always 0). v2: the same, plus how "
+                                 "far the wrist moved since the sign started (the format of Russel's trainer). "
+                                 "Compare them with the same seed.")
         canonical = c2.checkbox("Left-hand support (mirror)", value=True, key=f"{key}_canon",
                                 help="Left-handed signing is mirrored to right-handed. Keep on.")
         mirror = c2.checkbox("Mirror augmentation", value=False, key=f"{key}_mirror",
@@ -99,7 +106,7 @@ def settings_box(snap: state.Snapshot, key: str = "ts", title: str = "Settings f
         batch = c3.number_input("Batch", 4, 512, E.TRAIN_DEFAULTS["batch_size"], key=f"{key}_batch")
         aug = c4.number_input("Extra copies", 0, 20, E.TRAIN_DEFAULTS["aug_factor"], key=f"{key}_aug",
                               help="Slightly changed copies of each training clip.")
-    args = ["--epochs", str(int(epochs)),
+    args = ["--feature-version", str(features), "--epochs", str(int(epochs)),
             "--seed", str(int(seed)), "--batch", str(int(batch)), "--aug", str(int(aug))]
     if not canonical:
         args.append("--no-canonical")

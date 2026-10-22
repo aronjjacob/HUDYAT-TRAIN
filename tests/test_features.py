@@ -78,9 +78,9 @@ def test_model_input_is_the_apps_hand_relative_v1(W, H):
     hs = [hand("Left", 1), hand("Right", 2)]
     rich, _ = F.frame_vector_rich(hs, W, H)
     np.testing.assert_allclose(F.derive(rich[None], 1)[0], app_normalize_frame(hs, W, H), atol=1e-5)
-    assert F.feature_dim(1) == 128 and F.VERSIONS == (1,)
+    assert F.feature_dim(1) == F.feature_dim(2) == 128 and F.VERSIONS == (1, 2)
     with pytest.raises(ValueError):
-        F.derive(rich[None], 2)
+        F.derive(rich[None], 3)
 
 
 def test_model_input_shapes_and_absent_hands():
@@ -93,6 +93,114 @@ def test_model_input_shapes_and_absent_hands():
     flat = r.copy()
     flat[:, 27:29] = 0.0                                            # landmark 9 on top of the wrist (in 2D)
     assert not F.derive(flat, 1)[:, :64].any()                      # the app drops such a hand, so do we
+
+
+# --- model input: v2 = hand-relative-sequence-v1 (Russel's trainer; the app's normalizeSequence) ---------------
+FIXTURE = Path(__file__).resolve().parent / "fixtures" / "hand_relative_sequence_parity.json"
+
+
+def moving_hands(T, W, H, seed=0):
+    """T frames of [Left, Right] hands; both wrists travel (Right also shrinks: it moves away from the camera)."""
+    out = []
+    for t in range(T):
+        left = hand("Left", seed, shift=(0.004 * t, -0.002 * t))
+        right = hand("Right", seed + 1, shift=(-0.006 * t, 0.003 * t))
+        right.landmarks = (right.landmarks - right.landmarks[0]) * (1 - 0.01 * t) + right.landmarks[0]
+        out.append([left, right])
+    return out
+
+
+def app_normalize_sequence(frames, W, H):
+    """Port of the app's normalizeSequence (normalize.ts) = Russel's normalizeFrames, in the trainer's slots:
+    landmarks 1-20 as normalizeFrame; the wrist = its pixel movement since the hand's first valid frame divided by
+    the median 2D palm length of the hand's valid frames."""
+    out = np.stack([app_normalize_frame(hs, W, H) for hs in frames])
+    for label, off, flag in (("Left", 0, 63), ("Right", 64, 127)):
+        valid = [t for t in range(len(frames)) if out[t, flag]]
+        if not valid:
+            continue
+        px = {t: next(h for h in frames[t] if h.label == label).landmarks.astype(np.float64) * [W, H, W] for t in valid}
+        scale = np.median([np.hypot(*(px[t][9, :2] - px[t][0, :2])) for t in valid])
+        for t in valid:
+            out[t, off:off + 3] = (px[t][0] - px[valid[0]][0]) / scale
+    return out
+
+
+@pytest.mark.parametrize("W,H", [(1280, 720), (640, 480)])
+def test_v2_is_the_apps_hand_relative_sequence(W, H):
+    frames = moving_hands(20, W, H)
+    rich = np.stack([F.frame_vector_rich(hs, W, H)[0] for hs in frames])
+    np.testing.assert_allclose(F.derive(rich, 2), app_normalize_sequence(frames, W, H), atol=1e-5)
+    np.testing.assert_allclose(F.derive(rich, 2)[:, 3:63], F.derive(rich, 1)[:, 3:63])    # landmarks 1-20 as v1
+    assert F.normalization(1) == "hand-relative-v1" and F.normalization(2) == "hand-relative-sequence-v1"
+    assert F.version_of("hand-relative-sequence-v1") == 2 and F.version_of("hand-relative-v1") == 1
+    with pytest.raises(ValueError):
+        F.version_of("image")
+
+
+def test_v2_matches_the_parity_cases_exported_with_russels_alphabet_model():
+    """The camera parity cases of alphabet 46e7e387a78ee614 (frames and expected input in the app's layout)."""
+    from trainer.app_export import to_app_layout
+    data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    assert data["preprocessing"]["normalization"] == F.normalization(2)
+    for c in data["cases"]:
+        W, H = c["width"], c["height"]
+        frames = np.array(c["frames"], dtype=np.float32)
+        rich = np.stack([F.frame_vector_rich([L.Hand(label, 1.0, f[o:o + 63].reshape(21, 3))
+                                              for label, o, flag in (("Left", 0, 126), ("Right", 63, 127)) if f[flag]],
+                                             W, H)[0] for f in frames])
+        np.testing.assert_allclose(to_app_layout(F.derive(rich, 2)), np.array(c["expected"]), atol=1e-4)
+
+
+def test_v2_of_a_still_hand_is_v1():
+    """A photo (one frame, or the same frame repeated) has no wrist movement: v2 gives exactly v1's numbers."""
+    rich = rich_window(T=1)
+    np.testing.assert_allclose(F.derive(rich, 2), F.derive(rich, 1), atol=1e-6)
+    still = np.repeat(rich_window(T=1), 32, axis=0)
+    np.testing.assert_allclose(F.derive(still, 2), F.derive(still, 1), atol=1e-6)
+    np.testing.assert_allclose(F.derive(np.stack([still, still]), 2), F.derive(np.stack([still, still]), 1), atol=1e-6)
+
+
+def test_v2_wrist_starts_at_zero_and_absent_hands_stay_zero():
+    r = rich_window(move_left=0.01, move_right=0.02)
+    r[:5, :64] = 0.0                                    # the Left hand appears at frame 5
+    r[:5, F.L_WRIST] = 0.0
+    r[:5, F.L_SCALE] = 0.0
+    x = F.derive(r, 2)
+    assert not x[:5, :64].any()
+    np.testing.assert_allclose(x[5, 0:3], 0.0, atol=1e-6)
+    np.testing.assert_allclose(x[0, 64:67], 0.0, atol=1e-6)
+    assert x[31, 0] > 0 and x[31, 64] > 0               # both wrists moved right
+    assert x.shape == (32, 128) and x.dtype == np.float32
+    with pytest.raises(ValueError):
+        F.derive(r[0], 2)                               # v2 needs the frames of a clip
+
+
+def test_v2_mirror_commutes_with_the_model_input():
+    r = rich_window(move_left=0.01, move_right=-0.015)
+    np.testing.assert_allclose(F.derive(F.mirror(r), 2), F.mirror(F.derive(r, 2)), atol=1e-5)
+
+
+def test_v2_converting_before_or_after_resampling():
+    """The trainer converts the stored 32 frames (after resampling); Russel's trainer converts every camera frame and
+    resamples after. Landmarks 1-20 agree; the wrist path can start later on the 32 frames (they may skip the frame
+    where the hand appeared): by up to one 32-frame step of wrist movement. So a model must get its own order
+    (exports say which, see app_export.WRIST_PATH)."""
+    for T, gap, seed in ((45, 3, 1), (75, 3, 2), (90, 4, 3), (40, 0, 4)):
+        rows = []
+        for t in range(T):
+            hs = []
+            if gap <= t < T - gap:                        # no hand in the 0.1 s margins of the cut clip
+                h = hand("Right", seed, shift=(0.08 * np.sin(t / 6), 0.05 * np.cos(t / 4)))
+                h.landmarks = (h.landmarks - h.landmarks[0]) * (1 + 0.15 * np.sin(t / 9)) + h.landmarks[0]
+                hs.append(h)
+            rows.append(F.frame_vector_rich(hs, 1280, 720)[0])
+        rich = np.stack(rows)
+        per_frame = F.derive(rich, 2)
+        one_frame = np.abs(np.diff(per_frame[gap:T - gap, 64:67], axis=0)).max()
+        diff = np.abs(F.derive(L.resample(rich), 2) - L.resample(per_frame))
+        assert diff[:, 67:].max() < 1e-5
+        assert diff[:, 64:67].max() <= one_frame * ((T - 1) / 31 + 1) + 1e-4
 
 
 # --- mirror ---------------------------------------------------------------------------------
@@ -204,7 +312,7 @@ const inp = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const out = {cases: inp.cases.map(c => {
   const s = resampleRich(c, 32);
   return {resampled: s, input: modelInput(s), mirrored: mirrorFeatures(modelInput(s)), mirroredRich: mirrorFeatures(s),
-          hand: autoHand(s)};
+          hand: autoHand(s), inputV2: modelInputSequence(s)};
 }), frames: inp.hands.map(h => frameVectorRich(h, 1280, 720))};
 fs.writeFileSync(process.argv[3], JSON.stringify(out));
 """
@@ -219,5 +327,6 @@ fs.writeFileSync(process.argv[3], JSON.stringify(out));
         np.testing.assert_allclose(np.array(o["mirrored"]), F.mirror(F.derive(s, 1)), atol=1e-5)
         np.testing.assert_allclose(np.array(o["mirroredRich"]), F.mirror(s), atol=1e-5)
         assert o["hand"] == F.auto_hand(s)
+        np.testing.assert_allclose(np.array(o["inputV2"]), F.derive(s, 2), atol=1e-5)
     hs = [L.Hand(h["label"], h["score"], np.array(h["landmarks"], np.float32)) for h in hands[0]]
     np.testing.assert_allclose(np.array(out["frames"][0]), F.frame_vector_rich(hs, 1280, 720)[0], atol=1e-5)

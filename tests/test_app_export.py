@@ -100,7 +100,7 @@ def test_export_refuses_a_model_without_the_apps_features(env):
     final.run(Ctx(), "cat", opts={"epochs": 1, "aug_factor": 1, "batch_size": 8})
     p = cfg.Paths().model_dir("cat") / "config.json"
     conf = json.loads(p.read_text())
-    conf["feature_version"], conf["input_shape"] = 2, [32, 137]
+    conf["feature_version"], conf["input_shape"] = 3, [32, 137]
     p.write_text(json.dumps(conf))
     with pytest.raises(ds.PlainError, match="app's features"):
         X.export_category(Ctx(), "cat")
@@ -148,3 +148,16 @@ def test_export_runs_from_the_cli_for_several_categories(exported):
     out = X.run(Ctx(), ["cat"])
     assert out["exports"] == ["cat-dabest-recorder-v1"] and "HUDYAT app" in out["message"]
     assert E.DEFAULT_OPTS["feature_version"] == 1
+
+
+def test_export_of_a_feature_v2_model(env):
+    """A v2 model (hand-relative-sequence-v1) exports with that normalization and the order of its wrist path."""
+    from trainer import final
+    final.run(Ctx(), "cat", opts={"epochs": 1, "aug_factor": 1, "batch_size": 8, "feature_version": 2})
+    check = X.export_category(Ctx(), "cat")
+    d = cfg.Paths().exports / check["export_name"]
+    assert check["ok"] and check["real_clips"] and d.name == "cat-dabest-recorder-v2"
+    pre = json.loads((d / "model.json").read_text())["preprocessing"]
+    assert pre["normalization"] == "hand-relative-sequence-v1" and pre["wrist_path"] == X.WRIST_PATH
+    assert pre["trainer"]["feature_version"] == 2
+    assert "first valid frame" in pre["coordinates"]

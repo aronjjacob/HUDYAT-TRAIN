@@ -32,7 +32,7 @@ import numpy as np
 
 from . import dataset as ds
 from . import settings as cfg
-from .features import NORMALIZATION, require_app_features
+from .features import VERSIONS, normalization, require_app_features
 from .landmarks import FRAME_DIM, N_FRAMES
 
 FORMAT = "fsl-conv1d-bilstm-v1"
@@ -41,11 +41,28 @@ APP_ORDER = np.r_[np.arange(0, 63), np.arange(64, 127), 63, 127]
 HAND_TASK_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/"
                  "hand_landmarker.task")
 PARITY_TOLERANCE = 2e-4           # what the app's category-model.test.mjs allows
+# Feature v2 is computed on the 32 resampled frames, like the stored training samples; Russel's trainer computes it on
+# every camera frame and resamples after. The wrist path can start up to one 32-frame step apart, so the export says.
+WRIST_PATH = "after resampling to 32 frames: the wrist of the first frame with the hand, the median palm length of the 32"
+COORDINATES = {
+    1: "per hand: landmarks minus the wrist, in pixels (x * width, y * height, z * width), divided by the 2D wrist to "
+       "middle-finger MCP (landmark 9) length; a hand whose length is ~0 is absent",
+    2: "per hand: landmarks 1-20 minus the wrist, in pixels (x * width, y * height, z * width), divided by the 2D "
+       "wrist to middle-finger MCP (landmark 9) length; landmark 0: the wrist minus the wrist of the hand's first "
+       "valid frame of the clip, divided by the median of that length over the clip; a hand whose length is ~0 is "
+       "absent",
+}
 
 
 def to_app_layout(x: np.ndarray) -> np.ndarray:
     """Trainer frames (..., 128) -> the app's frame layout."""
     return np.asarray(x)[..., APP_ORDER]
+
+
+def model_export_name(paths: cfg.Paths, category: str) -> str:
+    """export_name of the category's current final model (its feature version)."""
+    from .train import load_config
+    return export_name(paths, category, int((load_config(paths, category) or {}).get("feature_version", 1)))
 
 
 def export_name(paths: cfg.Paths, category: str, feature_version: int) -> str:
@@ -70,12 +87,12 @@ def preprocessing_block(pre: dict, settings: dict) -> dict:
     model was trained on, from the model's preprocess.json."""
     import mediapipe
     task = cfg.MODEL_PATH
+    v = int(pre.get("feature_version", 1))
     return {
         "frames": N_FRAMES, "features": FRAME_DIM,
         "layout": ["left_xyz_landmarks_0_to_20", "right_xyz_landmarks_0_to_20", "left_present", "right_present"],
-        "normalization": NORMALIZATION,
-        "coordinates": "per hand: landmarks minus the wrist, in pixels (x * width, y * height, z * width), divided "
-                       "by the 2D wrist to middle-finger MCP (landmark 9) length; a hand whose length is ~0 is absent",
+        "normalization": normalization(v), "coordinates": COORDINATES[v],
+        **({"wrist_path": WRIST_PATH} if v == 2 else {}),
         "interpolation": "linear coordinates, nearest binary flags, absent coordinates zeroed",
         "sign_window": {"trim_margin_s": pre.get("trim_margin_s"), "trim_min_frames": pre.get("trim_min_frames"),
                         "rule": "training clips are cut to the frames with a hand (plus the margin), then resampled "
@@ -89,7 +106,7 @@ def preprocessing_block(pre: dict, settings: dict) -> dict:
         "handedness": {"canonical": bool(pre.get("handedness", {}).get("canonical", True)),
                        "rule": "trained on right-dominant signing; a left-handed signer's frames are mirrored first"},
         "confidence_threshold": pre.get("confidence_threshold", settings.get("confidence_threshold")),
-        "trainer": {"feature_version": pre.get("feature_version", 1), "model_run_id": pre.get("model_run_id"),
+        "trainer": {"feature_version": v, "model_run_id": pre.get("model_run_id"),
                     "from_experiment": pre.get("from_experiment")},
     }
 
@@ -164,7 +181,7 @@ def _check_clips(paths, mdir: Path, conf: dict, labels: list[str], n: int) -> np
         return None
     if conf["opts"].get("canonical", True):
         X = E.to_canonical(X, [it["hand"] for it in items])
-    return derive(X, 1)
+    return derive(X, int(conf["feature_version"]))
 
 
 def export_category(ctx, category: str, n_check: int = 8) -> dict:
@@ -179,7 +196,7 @@ def export_category(ctx, category: str, n_check: int = 8) -> dict:
     conf = load_config(paths, category) or {}
     pre_p = mdir / "preprocess.json"
     require_app_features(conf, f"The model of '{category}'", "Train the model again on the Train model page, then export.")
-    if not pre_p.exists() or int(conf.get("feature_version", 0)) != 1 or conf.get("input_shape") != [N_FRAMES, FRAME_DIM]:
+    if not pre_p.exists() or int(conf.get("feature_version", 0)) not in VERSIONS or conf.get("input_shape") != [N_FRAMES, FRAME_DIM]:
         raise ds.PlainError(f"The model of '{category}' was not trained with the app's features.",
                             "Train the model again on the Train model page, then export.")
     pre = json.loads(pre_p.read_text(encoding="utf-8"))
@@ -205,7 +222,7 @@ def export_category(ctx, category: str, n_check: int = 8) -> dict:
         X = np.random.default_rng(0).normal(size=(n_check, N_FRAMES, FRAME_DIM)).astype(np.float32)
     keras_p = model.predict(X, verbose=0)
 
-    name = export_name(paths, category, 1)
+    name = export_name(paths, category, int(conf["feature_version"]))
     out = paths.exports / name
     if out.exists():
         shutil.rmtree(out)
@@ -264,10 +281,10 @@ def run(ctx, categories: list[str]) -> dict:
 
 def last_export(paths: cfg.Paths, category: str) -> dict | None:
     """verify.json of this category's export, if any."""
-    p = paths.exports / export_name(paths, category, 1) / "verify.json"
+    p = paths.exports / model_export_name(paths, category) / "verify.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
 
 
 def exported_files(paths: cfg.Paths, category: str) -> list[Path]:
-    d = paths.exports / export_name(paths, category, 1)
+    d = paths.exports / model_export_name(paths, category)
     return sorted(d.iterdir()) if d.exists() else []

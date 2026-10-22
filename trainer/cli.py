@@ -2,10 +2,10 @@
 so every step can also run without the UI:
 
   python extract.py [--all] [--category C ...]
-  python experiment.py --test random|loso --category C|all [--no-canonical] [--mirror-aug]
+  python experiment.py --test random|loso --category C|all [--feature-version 1|2] [--no-canonical] [--mirror-aug]
                        [--epochs 150 --batch 32 --aug 5 --seed 42]
   python experiment.py --resume RUN_ID
-  python train.py --category C [C ...]|all [--from-run RUN_ID] [--no-canonical]
+  python train.py --category C [C ...]|all [--from-run RUN_ID] [--feature-version 1|2] [--no-canonical]
                   [--epochs 150 ...]                                     (one model per category)
   python export_model.py --category C [C ...]|all          (the HUDYAT app's model files)
   python paper.py --category C                                         (figures + tables for the paper)
@@ -50,6 +50,7 @@ def main(job: str, argv: list[str] | None = None) -> int:
     elif job == "experiment":
         p.add_argument("--test", choices=["random", "loso"])
         p.add_argument("--category", nargs="+", help="one or more categories, or all")
+        p.add_argument("--feature-version", type=int, choices=[1, 2], help="model input: 1 = hand-relative-v1 (wrist always 0), 2 = hand-relative-sequence-v1 (+ the wrist's movement)")
         p.add_argument("--no-canonical", action="store_true", help="do not mirror left-handed clips")
         p.add_argument("--mirror-aug", action="store_true", help="mirror a share of the training clips")
         p.add_argument("--mirror-share", type=float)
@@ -63,6 +64,7 @@ def main(job: str, argv: list[str] | None = None) -> int:
     elif job == "train":
         p.add_argument("--category", nargs="+", required=True, help="one or more categories, or all")
         p.add_argument("--from-run", help="use the settings of this test run")
+        p.add_argument("--feature-version", type=int, choices=[1, 2], help="model input: 1 = hand-relative-v1 (wrist always 0), 2 = hand-relative-sequence-v1 (+ the wrist's movement)")
         p.add_argument("--no-canonical", action="store_true", help="do not mirror left-handed clips")
         p.add_argument("--mirror-aug", action="store_true", help="mirror a share of the training clips")
         p.add_argument("--mirror-share", type=float)
@@ -110,7 +112,7 @@ def main(job: str, argv: list[str] | None = None) -> int:
                     raise PlainError("Choose the test and the category.", "--test random|loso --category C")
                 opts = {"epochs": a.epochs, "batch_size": a.batch, "aug_factor": a.aug, "seed": a.seed,
                         "patience": a.patience, "canonical": not a.no_canonical, "mirror_aug": a.mirror_aug,
-                        "mirror_share": a.mirror_share}
+                        "mirror_share": a.mirror_share, "feature_version": a.feature_version}
                 if a.no_balance:
                     opts["balance"] = False
 
@@ -126,6 +128,8 @@ def main(job: str, argv: list[str] | None = None) -> int:
             from . import final
             opts = {"epochs": a.epochs, "batch_size": a.batch,
                     "aug_factor": a.aug, "seed": a.seed, "mirror_share": a.mirror_share}
+            if a.feature_version:
+                opts["feature_version"] = a.feature_version
             if a.no_canonical:
                 opts["canonical"] = False
             if a.mirror_aug:

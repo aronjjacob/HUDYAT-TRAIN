@@ -27,7 +27,7 @@ def preprocess_json(conf: dict, settings: dict | None = None) -> dict:
     v = int(conf["feature_version"])
     return {
         "contract": CONTRACT, "frames": 32, "stored_frame_values": F.RICH_DIM,
-        "feature_version": v, "features_per_frame": F.feature_dim(v), "normalization": F.NORMALIZATION,
+        "feature_version": v, "features_per_frame": F.feature_dim(v), "normalization": F.normalization(v),
         **pre, "recorder_values": recorder.is_default(pre),
         "handedness": {"canonical": bool(conf["opts"]["canonical"]), "default_hand": "auto",
                        "hands": ["right", "left", "auto"], "rule": "docs/FEATURES.md section 4"},
@@ -86,7 +86,7 @@ def run(ctx, category: str, from_run: str | None = None, opts: dict | None = Non
     from .train import versions
     vl = h.get("val_loss") or []
     conf = {"category": category, "model_run_id": model_run_id, "from_run": from_run, "labels": labels,
-            "date": datetime.now().isoformat(timespec="seconds"), "normalization": F.NORMALIZATION, "opts": o,
+            "date": datetime.now().isoformat(timespec="seconds"), "normalization": F.normalization(o["feature_version"]), "opts": o,
             "feature_version": int(o["feature_version"]), "input_shape": [32, F.feature_dim(o["feature_version"])],
             "preprocess": E.preprocess_of(paths, list(clips["file"]), cfg.data_dir(s)),
             "signers": E.real_signers(clips) or sorted(set(clips["signer"])),

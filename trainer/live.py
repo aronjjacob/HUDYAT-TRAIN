@@ -208,25 +208,27 @@ def app_resample(frames: np.ndarray, n_out: int = 32) -> np.ndarray:
     return out.astype(np.float32)
 
 
-def app_today_input(window: Window) -> np.ndarray:
-    """What the app feeds its model today: every frame normalized, the whole 2-second clip resampled its way."""
+def app_today_input(window: Window, version: int = 1) -> np.ndarray:
+    """What the app feeds its model today: every frame normalized (v2: over the whole clip), the whole 2-second clip
+    resampled its way."""
     from .app_export import to_app_layout
     from .features import derive
-    return to_app_layout(app_resample(derive(window.frames, 1)))
+    return to_app_layout(app_resample(derive(window.frames, version)))
 
 
 def recommended_input(window: Window, hand: str = "auto", params: dict | None = None,
-                      canonical: bool = True) -> tuple[np.ndarray, dict]:
+                      canonical: bool = True, version: int = 1) -> tuple[np.ndarray, dict]:
     """The recommended input (docs/APP_RECOGNITION.md has it in JavaScript for the app): every frame normalized like
     the app, the window cut to the frames with a hand (6.4), resampled without blending with an absent hand (6.5),
-    and a left-handed signer mirrored (hand: right / left / auto). (32, 128) in the app's layout."""
+    and a left-handed signer mirrored (hand: right / left / auto). (32, 128) in the app's layout.
+
+    Feature v2 is converted after resampling, like its training samples (app_export.WRIST_PATH)."""
     from .app_export import to_app_layout
     from .features import derive, mirror, resolve_hand
     from .landmarks import resample
-    x = derive(window.frames, 1)
     sample, start, end, _, _ = window_and_sample(window.frames, window.counts, window.fps, params=params)
     used = resolve_hand(sample, hand) if canonical else "right"
-    x = resample(x[start:end + 1])
+    x = derive(sample, 2) if version == 2 else resample(derive(window.frames, 1)[start:end + 1])
     if used == "left":
         x = mirror(x)
     return to_app_layout(x), {"hand_used": used, "trim": (start, end)}
@@ -257,6 +259,8 @@ class AppClassifier:
             raise ValueError("Unexpected model weight count.")
         self.predict = fast_predict(self.model)
         pre = meta["preprocessing"]
+        from .features import version_of
+        self.feature_version = version_of(pre["normalization"])
         self.version = meta["version"]
         self.model_run_id = (pre.get("trainer") or {}).get("model_run_id") or ""
         self.canonical = bool((pre.get("handedness") or {}).get("canonical", True)) and capture == "fixed"
@@ -270,8 +274,9 @@ class AppClassifier:
     def model_input(self, window: Window, hand: str = "auto") -> tuple[np.ndarray, dict]:
         """(32, 128) in the app's layout, and what was done to get it."""
         if self.capture == "app":
-            return app_today_input(window), {"hand_used": "none", "trim": (0, len(window.frames) - 1)}
-        return recommended_input(window, hand, self.params, self.canonical)
+            return app_today_input(window, self.feature_version), {"hand_used": "none",
+                                                                   "trim": (0, len(window.frames) - 1)}
+        return recommended_input(window, hand, self.params, self.canonical, self.feature_version)
 
     def classify(self, window: Window, hand: str = "auto") -> dict:
         x, info = self.model_input(window, hand)
@@ -309,7 +314,7 @@ class Classifier:
         self.predict = fast_predict(self.model)                          # compiled + warmed up
         self.labels = load_labels(model_dir)
         self.threshold = threshold
-        self.version = int(self.pre.get("feature_version", 1))
+        self.version = self.feature_version = int(self.pre.get("feature_version", 1))
         self.canonical = bool(self.pre.get("handedness", {}).get("canonical", False))
         self.model_run_id = self.pre.get("model_run_id", "")
         keys = ("trim_margin_s", "trim_min_frames", "min_hand_detection_confidence", "min_hand_presence_confidence",

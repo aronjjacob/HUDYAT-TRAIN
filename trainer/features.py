@@ -9,9 +9,14 @@ Extraction stores one RICH sample per clip, (32, 136) float32:
     135      Right hand size
     An absent hand's values are all zero.
 
-From it, the model input is derived (`derive`). There is one feature version, v1 (128 values per frame): the
-HUDYAT app's "hand-relative-v1" normalization, so a model trained here gets in the app exactly the numbers it was
-trained on. Values 0-127 are divided 3D (README 6.3); the app divides by the 2D wrist -> landmark 9 length, so each
+From it, the model input is derived (`derive`), 128 values per frame, in one of two feature versions the HUDYAT
+app knows, so a model trained here gets in the app the numbers it was trained on:
+
+    v1  "hand-relative-v1": every landmark relative to its wrist (the wrist itself is 0).
+    v2  "hand-relative-sequence-v1" (the format of Russel's trainer): landmarks 1-20 exactly as v1; the wrist is its
+        movement since the hand's first valid frame of the clip, divided by the hand's median 2D palm length over
+        the clip. A still hand (a photo) gives exactly v1.
+ Values 0-127 are divided 3D (README 6.3); the app divides by the 2D wrist -> landmark 9 length, so each
 present hand is divided once more by the 2D length of its own (already 3D-normalized) landmark 9. A hand whose 2D
 length is ~0 counts as absent, as in the app. (The app also stores the hands at other indices; the export reorders
 the model's first layer for that, see trainer/app_export.py.)
@@ -33,8 +38,9 @@ RICH_DIM = 136
 L_WRIST, R_WRIST = slice(128, 131), slice(131, 134)
 L_SCALE, R_SCALE = 134, 135
 
-VERSIONS = (1,)
-NORMALIZATION = "hand-relative-v1"                 # the name the HUDYAT app gives this normalization
+VERSIONS = (1, 2)
+NORMALIZATIONS = {1: "hand-relative-v1", 2: "hand-relative-sequence-v1"}     # the names the HUDYAT app gives them
+NORMALIZATION = NORMALIZATIONS[1]
 HANDS = ("right", "left")
 
 
@@ -65,7 +71,7 @@ def normalization_of(conf: dict | None) -> str | None:
 def require_app_features(conf: dict | None, what: str, hint: str) -> None:
     """Refuse a run or model made with other features than the app's (it would get the wrong numbers)."""
     from .dataset import PlainError
-    if normalization_of(conf) != NORMALIZATION:
+    if normalization_of(conf) not in NORMALIZATIONS.values():
         raise PlainError(f"{what} was made with older features than the HUDYAT app uses.", hint)
 
 
@@ -73,6 +79,20 @@ def feature_dim(version: int = 1) -> int:
     if int(version) not in VERSIONS:
         raise ValueError(f"unknown feature version {version}")
     return FRAME_DIM
+
+
+def normalization(version: int = 1) -> str:
+    """The app's name for a feature version's normalization."""
+    feature_dim(version)
+    return NORMALIZATIONS[int(version)]
+
+
+def version_of(name: str) -> int:
+    """The feature version of an app normalization name (an export's preprocessing.normalization)."""
+    for v, n in NORMALIZATIONS.items():
+        if n == name:
+            return v
+    raise ValueError(f"not a feature version of this trainer: {name!r}")
 
 
 # ----------------------------------------------------------------------------
@@ -121,19 +141,38 @@ def photo_frame_rich(hand: Hand | None, width: int, height: int) -> np.ndarray:
 # ----------------------------------------------------------------------------
 def derive(x: np.ndarray, version: int = 1) -> np.ndarray:
     """Model input from rich samples: (T,136) -> (T,128), or (N,T,136) -> (N,T,128). The app's hand-relative-v1:
-    every present hand's 63 values divided by the 2D length of its landmark 9 (wrist -> middle-finger MCP)."""
+    every present hand's 63 values divided by the 2D length of its landmark 9 (wrist -> middle-finger MCP).
+    v2 (hand-relative-sequence-v1) then replaces each wrist by its movement over the clip (`_wrist_path`)."""
     feature_dim(version)
     x = np.asarray(x, dtype=np.float32)
     if x.shape[-1] != RICH_DIM:
         raise ValueError(f"expected rich samples with {RICH_DIM} values per frame, got {x.shape[-1]}")
+    if int(version) == 2 and x.ndim < 2:
+        raise ValueError("feature v2 needs the frames of a clip, (T,136) or (N,T,136)")
     out = x[..., :FRAME_DIM].astype(np.float64)
-    for off, flag in ((LEFT_OFFSET, LEFT_FLAG), (RIGHT_OFFSET, RIGHT_FLAG)):
+    for off, flag, wrist, size in ((LEFT_OFFSET, LEFT_FLAG, L_WRIST, L_SCALE), (RIGHT_OFFSET, RIGHT_FLAG, R_WRIST, R_SCALE)):
         hand = out[..., off:off + HAND_DIM]
         k = np.hypot(hand[..., 27], hand[..., 28])                 # landmark 9's x and y
         present = (out[..., flag] > 0.5) & (k > SCALE_EPS)
         hand[...] = np.where(present[..., None], hand / np.where(present, k, 1.0)[..., None], 0.0)
         out[..., flag] = present
+        if int(version) == 2:
+            # The 2D palm length in the raw wrist's units: values 0-127 are divided by the 3D size, so landmark 9's
+            # 2D length k is the 2D palm length / the 3D size.
+            hand[..., 0:3] = _wrist_path(x[..., wrist].astype(np.float64), k * x[..., size], present)
     return out.astype(np.float32)
+
+
+def _wrist_path(wrist: np.ndarray, palm: np.ndarray, present: np.ndarray) -> np.ndarray:
+    """Per clip (the T axis): each present frame's raw wrist minus the wrist of the first present frame, divided by
+    the median palm length of the present frames; absent frames 0."""
+    out = np.zeros_like(wrist)
+    w, p, v, o = (a.reshape(-1, *a.shape[-2:]) if a.ndim == wrist.ndim else a.reshape(-1, a.shape[-1])
+                  for a in (wrist, palm, present, out))
+    for i in range(len(w)):
+        if v[i].any():
+            o[i, v[i]] = (w[i, v[i]] - w[i, np.argmax(v[i])]) / np.median(p[i, v[i]])
+    return out
 
 
 # ----------------------------------------------------------------------------
