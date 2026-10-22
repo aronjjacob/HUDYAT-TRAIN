@@ -283,6 +283,7 @@ def run(ctx, test: str | None = None, category: str | None = None, opts: dict | 
         d = find_run(paths, resume)
         conf = load_config(d)
         test, category = conf["test"], conf["category"]
+        F.require_app_features(conf, f"Run {conf['run_id']}", "Start a new test run instead of resuming this one.")
         ctx.log(f"Resuming {conf['run_id']}: finished rounds are kept.")
     else:
         o = {**DEFAULT_OPTS, **{k: v for k, v in (opts or {}).items() if v is not None}}
@@ -303,8 +304,8 @@ def run(ctx, test: str | None = None, category: str | None = None, opts: dict | 
         rid = new_run_id(paths, test, category, o["feature_version"])
         d = run_dir(paths, test, category, rid)
         conf = {"run_id": rid, "test": test, "test_name": TESTS[test], "category": category,
-                "created": datetime.now().isoformat(timespec="seconds"), "opts": o, "labels": labels,
-                "missing_signs": missing_signs(category, labels, s),
+                "created": datetime.now().isoformat(timespec="seconds"), "normalization": F.NORMALIZATION,
+                "opts": o, "labels": labels, "missing_signs": missing_signs(category, labels, s),
                 "signers": real_signers(clips) or sorted(set(clips["signer"])),
                 "hands": {g: sorted(set(clips[clips["signer"] == g]["hand"])) for g in sorted(set(clips["signer"]))},
                 "n_clips": int(len(clips)), "preprocess": preprocess_of(paths, list(clips["file"]), cfg.data_dir(s)),

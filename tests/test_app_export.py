@@ -106,6 +106,31 @@ def test_export_refuses_a_model_without_the_apps_features(env):
         X.export_category(Ctx(), "cat")
 
 
+def test_models_record_their_normalization_and_older_ones_are_refused(env):
+    """A model from before hand-relative-v1 (like the 2026-10-21 backup) is also v1 and 32 x 128: only its
+    normalization tells it apart. Export and the live test refuse it."""
+    from trainer import dataset as ds
+    from trainer import final, live
+    final.run(Ctx(), "cat", opts={"epochs": 1, "aug_factor": 1, "batch_size": 8})
+    mdir = cfg.Paths().model_dir("cat")
+    conf = json.loads((mdir / "config.json").read_text())
+    pre = json.loads((mdir / "preprocess.json").read_text())
+    assert conf["normalization"] == pre["normalization"] == "hand-relative-v1"
+    del conf["normalization"], pre["normalization"]
+    conf["date"], pre["model_run_id"] = "2026-10-20T15:00:00", "final-cat-20261020-150000"
+    (mdir / "config.json").write_text(json.dumps(conf))
+    (mdir / "preprocess.json").write_text(json.dumps(pre))
+    with pytest.raises(ds.PlainError, match="older features"):
+        X.export_category(Ctx(), "cat")
+    with pytest.raises(ds.PlainError, match="older features"):
+        live.Classifier(mdir)
+    conf["date"], pre["model_run_id"] = "2026-10-21T06:38:03", "final-cat-20261021-063008"   # after the switch
+    (mdir / "config.json").write_text(json.dumps(conf))
+    (mdir / "preprocess.json").write_text(json.dumps(pre))
+    assert X.export_category(Ctx(), "cat")["ok"]
+    live.Classifier(mdir)
+
+
 def test_the_apps_own_loader_gives_the_same_answers(exported, tmp_path):
     """tools/tfjs_check/app_predict.js = the app's buildModel + loadWeights, in real TF.js."""
     node = shutil.which("node")

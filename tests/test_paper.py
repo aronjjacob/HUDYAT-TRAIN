@@ -61,6 +61,33 @@ def test_tables_summary_captions_and_zip(runs):
     assert meta["runs"]["test2"] == r_id(runs[1])                          # the newest finished Test 2
 
 
+def test_live_results_are_reported_per_setup_with_the_settings_threshold(runs):
+    paths = cfg.Paths()
+    s = cfg.load_settings()
+    s["confidence_threshold"] = 0.85
+    cfg.save_settings(s)
+    # trainer model: 0.9 counts, 0.8 does not (saved as correct under an older 70 % threshold)
+    live.save_attempt(paths, "cat", "T1", "right", "a", "a", 0.9, True, 300, "final-cat-1", 1)
+    live.save_attempt(paths, "cat", "T1", "right", "b", "b", 0.8, True, 300, "final-cat-1", 1)
+    # app model, fixed capture: both pass the app's gates; app model, app capture today: margin too small
+    for t in ("a", "b"):
+        live.save_attempt(paths, "cat", "T1", "right", t, t, 0.82, True, 200, "final-cat-1", 1,
+                          recognizer="app", capture="fixed", margin=0.5, time_from_hand_ms=900)
+    live.save_attempt(paths, "cat", "T1", "right", "a", "a", 0.9, True, 2100, "final-cat-1", 1,
+                      recognizer="app", capture="app", margin=0.1, time_from_hand_ms=2300)
+    paper.generate(Ctx(), "cat")
+    d = paper.out_dir(paths, "cat")
+    tab = pd.read_csv(d / "tables" / "live_summary.csv")
+    alls = tab[tab["Sign"] == "All"].set_index("Setup")["Accuracy"].to_dict()
+    assert set(alls) == {"App model · fixed capture", "Trainer model", "App model · app capture today"}
+    assert [alls["App model · fixed capture"], alls["Trainer model"], alls["App model · app capture today"]] ==         [paper._pct(1.0), paper._pct(0.5), paper._pct(0.0)]
+    summary = (d / "results_summary.md").read_text(encoding="utf-8")
+    assert "App model · fixed capture (reported)" in summary and "≥ 85% confidence" in summary
+    caps = (d / "captions.md").read_text(encoding="utf-8")
+    assert "70 % confidence" not in caps and "≥ 85% confidence" in caps and "Live test (App model · fixed capture)" in caps
+    assert (d / "figures" / "live_setups.png").exists()
+
+
 def r_id(r):
     return r["run_id"]
 

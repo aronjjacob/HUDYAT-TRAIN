@@ -287,36 +287,65 @@ def generate(ctx, category: str, test1: str | None = None, test2: str | None = N
 
     # --- 6. live test -----------------------------------------------------------------------------------
     ctx.progress(0.75, "Live test")
+    thr = float(s.get("confidence_threshold", 0.85))
     att = live.read_attempts(paths.live_tests / f"{category}.csv")
-    live_acc = None
+    live_acc, live_setup = None, None
     if not att.empty:
-        g = att.groupby("target")["correct"].mean()
+        # Each setup (recognizer + capture) is reported on its own; the figures and the benchmark use the first
+        # setup in live.SETUPS that has attempts (the app model with the fixed capture, when it was tested).
+        att = live.score_attempts(att, thr)
+        groups = {k: g for k, g in att.groupby(["recognizer", "capture"], sort=False)}
+        order = [k for k in live.SETUPS if k in groups] + sorted(k for k in groups if k not in live.SETUPS)
+        live_setup = order[0]
+        main, name = groups[live_setup], live.setup_label(*live_setup)
+        rule = live.setup_rule(live_setup[0], thr)
+        g = main.groupby("target")["correct"].mean()
         G.bars(list(g.index), list(g.values), figs / "live_accuracy", "Live accuracy (%)", "Target sign", line=0.85,
                line_label="85 % target", **kw)
-        G.histogram(att["response_time_ms"].dropna().values, figs / "response_time", "Response time (ms)",
+        G.histogram(main["response_time_ms"].dropna().values, figs / "response_time", "Response time (ms)",
                     line=TARGET_MS, line_label="1-second target", ylabel="Attempts (count)", **kw)
-        hand = att.assign(h=att["tester_hand"].replace("", "not recorded")).groupby("h")["correct"].mean()
+        hand = main.assign(h=main["tester_hand"].replace("", "not recorded")).groupby("h")["correct"].mean()
         G.bars([f"{k.capitalize()}-handed" if k in ("right", "left") else k for k in hand.index], list(hand.values),
                figs / "tester_hand", "Live accuracy (%)", "Tester", **kw)
         made += ["live_accuracy", "response_time", "tester_hand"]
         captions.update({
-            "live_accuracy": "Live test: accuracy per target sign (an attempt is correct when the top guess is the target "
-                             "with ≥ 70 % confidence); dashed line = 85 % target.",
-            "response_time": "Live test: response time from the end of the sign window to the prediction; dashed line = "
-                             "1 second.",
-            "tester_hand": "Live test: accuracy of right- and left-handed testers."})
-        live_acc = float(att["correct"].mean())
-        tables["live_summary"] = pd.DataFrame(
-            [{"Sign": t, "Attempts": len(x), "Accuracy": _pct(x["correct"].mean()),
-              "Mean response (ms)": f"{x['response_time_ms'].mean():.0f}"} for t, x in att.groupby("target")]
-            + [{"Sign": "All", "Attempts": len(att), "Accuracy": _pct(live_acc),
-                "Mean response (ms)": f"{att['response_time_ms'].mean():.0f}"}])
-        summary += ["## Live test", "", f"- Live accuracy {_pct(live_acc)} over {len(att)} attempts by "
-                    f"{att['tester'].nunique()} tester(s); mean response {att['response_time_ms'].mean():.0f} ms, "
-                    f"{_pct((att['response_time_ms'] <= TARGET_MS).mean(), 0)} within 1 second (models: "
-                    f"{', '.join(sorted(set(att['model_run_id']) - {''})) or 'not recorded'}).",
-                    "- By tester hand: " + ", ".join(f"{k or 'not recorded'} {_pct(v)}" for k, v in hand.items()) + ".",
-                    ""]
+            "live_accuracy": f"Live test ({name}): accuracy per target sign (an attempt is correct when {rule}); "
+                             "dashed line = 85 % target.",
+            "response_time": f"Live test ({name}): response time from the end of the sign window to the prediction; "
+                             "dashed line = 1 second.",
+            "tester_hand": f"Live test ({name}): accuracy of right- and left-handed testers."})
+        if len(order) > 1:
+            G.bars([live.setup_label(*k).replace(" · ", "\n") for k in order],
+                   [groups[k]["correct"].mean() for k in order], figs / "live_setups", "Live accuracy (%)",
+                   highlight=[k == live_setup for k in order], **kw)
+            made.append("live_setups")
+            captions["live_setups"] = ("Live test: accuracy of each setup (same testers and signs). App model: correct "
+                                       f"when {live.setup_rule('app', thr)}. Trainer model: correct when "
+                                       f"{live.setup_rule('trainer', thr)}.")
+        live_acc = float(main["correct"].mean())
+        rows = []
+        for k in order:
+            x = groups[k]
+            for t, y in [*x.groupby("target"), ("All", x)]:
+                fh = y["time_from_hand_ms"].mean()
+                rows.append({"Setup": live.setup_label(*k), "Sign": t, "Attempts": len(y),
+                             "Accuracy": _pct(y["correct"].mean()),
+                             "Mean response after the sign (ms)": f"{y['response_time_ms'].mean():.0f}",
+                             "Mean response after the hand appears (ms)": "—" if pd.isna(fh) else f"{fh:.0f}"})
+        tables["live_summary"] = pd.DataFrame(rows)
+        summary += ["## Live test", ""]
+        for k in order:
+            x = groups[k]
+            fh = x["time_from_hand_ms"].mean()
+            summary.append(
+                f"- {live.setup_label(*k)}{' (reported)' if k == live_setup else ''}: Live accuracy "
+                f"{_pct(x['correct'].mean())} over {len(x)} attempts by {x['tester'].nunique()} tester(s), correct when "
+                f"{live.setup_rule(k[0], thr)}; mean response {x['response_time_ms'].mean():.0f} ms after the sign "
+                f"ends, {_pct((x['response_time_ms'] <= TARGET_MS).mean(), 0)} within 1 second"
+                + ("" if pd.isna(fh) else f"; {fh:.0f} ms after the hand appears") + " (models: "
+                f"{', '.join(sorted(set(x['model_run_id']) - {''})) or 'not recorded'}).")
+        summary += ["- By tester hand (" + name + "): "
+                    + ", ".join(f"{k or 'not recorded'} {_pct(v)}" for k, v in hand.items()) + ".", ""]
     else:
         missing.append("Live test figures: run the live test in Test mode (Live test page).")
 
@@ -334,11 +363,13 @@ def generate(ctx, category: str, test1: str | None = None, test2: str | None = N
         G.bars(names, vals, figs / "benchmark", "Accuracy (%)", errors=errs, highlight=hl, **kw)
         made.append("benchmark")
         captions["benchmark"] = (f"HUDYAT compared with the SENYAS study ({SENYAS['source']}). HUDYAT's testing number "
-                                 "is the leave-one-signer-out mean ± SD (new people); the studies' test protocols "
-                                 "differ.")
+                                 "is the leave-one-signer-out mean ± SD (new people)"
+                                 + (f"; its live number is the live test with the {live.setup_label(*live_setup)}"
+                                    if live_setup else "") + "; the studies' test protocols differ.")
         summary += ["## Benchmark", "", f"- SENYAS: {SENYAS['source']}.",
                     f"- HUDYAT Test 2 accuracy {_ms(r2['summary']['accuracy'])}"
-                    + (f"; live accuracy {_pct(live_acc)}." if live_acc is not None else "; no live test yet."), ""]
+                    + (f"; live accuracy {_pct(live_acc)} ({live.setup_label(*live_setup)})." if live_acc is not None
+                       else "; no live test yet."), ""]
 
     # --- files -----------------------------------------------------------------------------------------
     ctx.progress(0.9, "Tables and summary")

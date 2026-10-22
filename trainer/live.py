@@ -35,6 +35,39 @@ APP_MIN_SCORE, APP_MIN_MARGIN = 0.80, 0.15      # the app's acceptance gates (ge
 LIVE_FIELDS = ["time", "tester", "tester_hand", "target", "prediction", "confidence", "correct", "response_time_ms",
                "model_run_id", "feature_version", "recognizer", "capture", "margin", "time_from_hand_ms"]
 CAPTURES = {"fixed": "Fixed (sign window, mirror)", "app": "As the app today (2-second clip)"}
+# A live-test setup = (recognizer, capture). The paper reports the first one that has attempts as its live result.
+SETUPS = {("app", "fixed"): "App model · fixed capture", ("trainer", "fixed"): "Trainer model",
+          ("app", "app"): "App model · app capture today"}
+
+
+def setup_label(recognizer: str, capture: str) -> str:
+    return SETUPS.get((recognizer, capture), f"{recognizer} · {capture}")
+
+
+def setup_rule(recognizer: str, threshold: float) -> str:
+    """When an attempt counts as correct in this setup."""
+    if recognizer == "app":
+        return (f"the top guess is the target, ≥ {APP_MIN_SCORE:.0%} sure and ≥ {APP_MIN_MARGIN * 100:.0f} points "
+                "ahead of the second guess (the app's rule)")
+    return f"the top guess is the target with ≥ {threshold:.0%} confidence"
+
+
+def score_attempts(df, threshold: float):
+    """`correct` again from each attempt's prediction, by its setup's rule: the trainer model at `threshold` (the
+    settings' confidence threshold), the app model at the app's gates. Attempts saved under another threshold are
+    counted by the current one."""
+    df = df.copy()
+    hit = df["prediction"] == df["target"]
+    margin = pd_numeric(df["margin"])
+    app = df["recognizer"] == "app"
+    df["correct"] = (hit & ((~app & (df["confidence"] >= threshold))
+                            | (app & (df["confidence"] >= APP_MIN_SCORE) & (margin >= APP_MIN_MARGIN)))).astype(int)
+    return df
+
+
+def pd_numeric(s):
+    import pandas as pd
+    return pd.to_numeric(s, errors="coerce")
 
 
 def _round_half_up(x: float) -> int:
@@ -270,6 +303,8 @@ class Classifier:
         from .model import fast_predict
         from .train import load_labels
         self.pre = json.loads(pre.read_text(encoding="utf-8"))
+        from .features import require_app_features
+        require_app_features(self.pre, "This model", "Train the model again on the Train model page, then start the live test.")
         self.model = keras.models.load_model(model_dir / "model.keras")
         self.predict = fast_predict(self.model)                          # compiled + warmed up
         self.labels = load_labels(model_dir)

@@ -22,6 +22,8 @@ dominant hand is applied when a sample is used: `canonical(x, "left")` mirrors i
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .landmarks import (FRAME_DIM, HAND_DIM, LEFT_FLAG, LEFT_OFFSET, RIGHT_FLAG, RIGHT_OFFSET, SCALE_EPS, Hand,
@@ -34,6 +36,37 @@ L_SCALE, R_SCALE = 134, 135
 VERSIONS = (1,)
 NORMALIZATION = "hand-relative-v1"                 # the name the HUDYAT app gives this normalization
 HANDS = ("right", "left")
+
+
+# Runs and models record the normalization they were made with ("normalization"). Ones without it are from before
+# that was recorded: those made after the switch to hand-relative-v1 (2026-10-21 03:13) use it; older ones (such as
+# the backup of 2026-10-21 02:48) used the 3D one and batch normalization epsilon 1e-3, so they must not be used.
+SWITCHED_TO_APP_FEATURES = "2026-10-21T03:13"
+
+
+def made_at(conf: dict) -> str:
+    """When a run (created), a final model (date) or a preprocess.json (its model_run_id) was made, as ISO text."""
+    if conf.get("created") or conf.get("date"):
+        return str(conf.get("created") or conf.get("date"))
+    m = re.search(r"(\d{8})-(\d{6})$", str(conf.get("model_run_id", "")))
+    return f"{m[1][:4]}-{m[1][4:6]}-{m[1][6:]}T{m[2][:2]}:{m[2][2:4]}:{m[2][4:]}" if m else ""
+
+
+def normalization_of(conf: dict | None) -> str | None:
+    """The normalization a run or model was made with, or None when it predates hand-relative-v1."""
+    if not conf:
+        return None
+    if conf.get("normalization"):
+        return str(conf["normalization"])
+    when = made_at(conf)
+    return NORMALIZATION if when and when >= SWITCHED_TO_APP_FEATURES else None
+
+
+def require_app_features(conf: dict | None, what: str, hint: str) -> None:
+    """Refuse a run or model made with other features than the app's (it would get the wrong numbers)."""
+    from .dataset import PlainError
+    if normalization_of(conf) != NORMALIZATION:
+        raise PlainError(f"{what} was made with older features than the HUDYAT app uses.", hint)
 
 
 def feature_dim(version: int = 1) -> int:

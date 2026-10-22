@@ -214,6 +214,21 @@ def test_loso_resume_skips_finished_rounds(env):
     assert E.list_runs(cfg.Paths())[0]["state"] == "done"
 
 
+def test_a_run_from_before_the_apps_features_cannot_be_resumed(env):
+    from trainer import dataset as ds
+    with pytest.raises(RuntimeError):
+        E.run(Ctx(), "loso", "cat", {"seed": 3}, fit=FakeFit(fail_on_call=2))
+    run = E.list_runs(cfg.Paths())[0]
+    p = E.find_run(cfg.Paths(), run["run_id"]) / "config.json"
+    conf = json.loads(p.read_text())
+    assert conf["normalization"] == "hand-relative-v1"
+    del conf["normalization"]
+    conf["created"] = "2026-10-20T15:00:00"
+    p.write_text(json.dumps(conf))
+    with pytest.raises(ds.PlainError, match="older features"):
+        E.run(Ctx(), "loso", "cat", resume=run["run_id"], fit=FakeFit())
+
+
 # --- Test 1 -------------------------------------------------------------------------------------
 def test_random_split_run_saves_config_and_results(env):
     res = E.run(Ctx(), "random", "cat", {"seed": 5}, fit=FakeFit())

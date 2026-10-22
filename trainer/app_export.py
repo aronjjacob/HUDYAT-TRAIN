@@ -32,7 +32,7 @@ import numpy as np
 
 from . import dataset as ds
 from . import settings as cfg
-from .features import NORMALIZATION
+from .features import NORMALIZATION, require_app_features
 from .landmarks import FRAME_DIM, N_FRAMES
 
 FORMAT = "fsl-conv1d-bilstm-v1"
@@ -178,6 +178,7 @@ def export_category(ctx, category: str, n_check: int = 8) -> dict:
     mdir = paths.model_dir(category)
     conf = load_config(paths, category) or {}
     pre_p = mdir / "preprocess.json"
+    require_app_features(conf, f"The model of '{category}'", "Train the model again on the Train model page, then export.")
     if not pre_p.exists() or int(conf.get("feature_version", 0)) != 1 or conf.get("input_shape") != [N_FRAMES, FRAME_DIM]:
         raise ds.PlainError(f"The model of '{category}' was not trained with the app's features.",
                             "Train the model again on the Train model page, then export.")

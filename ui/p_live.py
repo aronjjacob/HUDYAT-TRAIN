@@ -15,8 +15,7 @@ from .common import banner, job_button, job_monitor, note, page_header, pct, sec
 TARGET_MS = 1000
 HANDS = {"right": "Right", "left": "Left"}
 RECOGNIZERS = {"app": "HUDYAT app model (the exported files)", "trainer": "Trainer model"}
-SETUP = {("app", "fixed"): "App model · fixed capture", ("app", "app"): "App model · app capture today",
-         ("trainer", "fixed"): "Trainer model"}
+SETUP = live.SETUPS
 
 
 def render(snap: state.Snapshot) -> None:

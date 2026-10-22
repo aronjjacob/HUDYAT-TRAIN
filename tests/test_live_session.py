@@ -116,7 +116,8 @@ def model_dir(tmp_path_factory):
     (d / "labels.json").write_text(json.dumps(LABELS))
     from trainer import recorder
     pre = {"feature_version": 1, "features_per_frame": 128, **recorder.default_params(None),
-           "handedness": {"canonical": True, "default_hand": "auto"}, "labels": LABELS, "model_run_id": "final-x"}
+           "handedness": {"canonical": True, "default_hand": "auto"}, "labels": LABELS, "model_run_id": "final-x",
+           "normalization": "hand-relative-v1"}
     (d / "preprocess.json").write_text(json.dumps(pre))
     return d
 
