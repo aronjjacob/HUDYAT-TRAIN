@@ -159,7 +159,6 @@ def test_rich_rotation_turns_the_wrist_path_and_scale_leaves_it():
     np.testing.assert_allclose(e[:, 0], -d[:, 1], atol=1e-5)
     np.testing.assert_allclose(e[:, 1], d[:, 0], atol=1e-5)
     np.testing.assert_allclose(A.scale(x, 1.1)[:, 128:], x[:, 128:])
-    np.testing.assert_allclose(F.derive(A.scale(x, 1.1), 2)[:, 128:], F.derive(x, 2)[:, 128:], atol=1e-6)
 
 
 def test_rich_mirror_is_the_feature_mirror():
@@ -171,7 +170,7 @@ def test_rich_mirror_is_the_feature_mirror():
 def test_on_the_fly_derives_the_feature_version():
     X = np.stack([rich_sample(seed=i) for i in range(6)])
     y = np.array([0, 1] * 3)
-    for version, dim in ((1, 128), (2, 137)):
+    for version, dim in ((1, 128),):
         g = A.OnTheFly(X, y, ["a", "b"], {}, factor=2, seed=1, batch_size=4, n_classes=2, version=version)
         xb, yb, _ = g.batch(0)
         assert xb.shape == (4, 32, dim)

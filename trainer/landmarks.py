@@ -85,26 +85,19 @@ def frame_vector(hands: list[Hand], width: int, height: int) -> tuple[np.ndarray
 def _slots(width: int) -> list[tuple[np.ndarray, tuple[int, ...], int | None]]:
     """[(value indices, presence flags, flag index to copy)] of a frame layout (docs/FEATURES.md).
 
-    128 = v1; 136 = rich (v1 + raw wrist and size per hand); 137 = v2 (v1 + movement per hand + both-hands
-    vector, which is 'present' when both hands are)."""
+    128 = the README 6 frame; 136 = rich (+ raw wrist and size per hand)."""
     left = list(range(LEFT_OFFSET, LEFT_OFFSET + HAND_DIM))
     right = list(range(RIGHT_OFFSET, RIGHT_OFFSET + HAND_DIM))
     if width == 136:
         left += [128, 129, 130, 134]
         right += [131, 132, 133, 135]
-    elif width == 137:
-        left += [128, 129, 130]
-        right += [131, 132, 133]
     elif width != FRAME_DIM:
         raise ValueError(f"unknown frame layout with {width} values")
-    out = [(np.array(left), (LEFT_FLAG,), LEFT_FLAG), (np.array(right), (RIGHT_FLAG,), RIGHT_FLAG)]
-    if width == 137:
-        out.append((np.array([134, 135, 136]), (LEFT_FLAG, RIGHT_FLAG), None))
-    return out
+    return [(np.array(left), (LEFT_FLAG,), LEFT_FLAG), (np.array(right), (RIGHT_FLAG,), RIGHT_FLAG)]
 
 
 def resample(frames: np.ndarray, n_out: int = N_FRAMES, times: np.ndarray | None = None) -> np.ndarray:
-    """(T,D) -> (n_out,D) for D = 128 / 136 / 137. Each hand slot separately (a hand's extra values go with it);
+    """(T,D) -> (n_out,D) for D = 128 / 136. Each hand slot separately (a hand's extra values go with it);
     never blends with an absent hand.
 
     `times` (optional, length n_out, values in 0..T-1) replaces the uniform positions

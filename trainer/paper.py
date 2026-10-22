@@ -1,14 +1,17 @@
-"""Step 6: publication-ready results of one category in work/paper/.
+"""Step 6: publication-ready results of one category in work/paper/<category>/ (each category keeps its own).
 
   figures/   300 dpi PNG + vector PDF, one style (trainer/figures.py), no titles (captions go in the paper)
-  tables/    CSV + tables.md (Markdown, ready to paste into Word)
+  tables/    CSV + tables.md (Markdown, ready to paste into Word). First the paper's tables of this category
+             (trainer/paper_tables.py): table6_random, table7_loso, then their details (per sign and per fold with
+             Mean rows, 95 % CI, errors with the signer they came from) and confusion matrices in counts.
   captions.md          a suggested caption per figure
   results_summary.md   every key number, each with the run ID it came from
   paper.json           which runs were used
   paper.zip            all of the above
 
-Which runs: Test 2 = the run the final model was trained from if that is a finished Test 2, else the newest finished
-Test 2 (canonical hand on preferred). Test 1 = the newest finished Test 1 with the same feature version (else any).
+Which runs: the Test 1 and Test 2 runs chosen on the page (test1= / test2=), else: Test 2 = the run the final model was
+trained from if that is a finished Test 2, else the newest finished Test 2 (canonical hand on preferred). Test 1 = the
+newest finished Test 1.
 v1 vs v2 = the newest finished Test 2 of each version with the same seed and hand setting as the Test 2 run.
 """
 
@@ -28,6 +31,7 @@ from . import dataset as ds
 from . import experiments as E
 from . import figures as G
 from . import live
+from . import paper_tables as T
 from . import settings as cfg
 
 # The benchmark (editable). Source: Oropesa, Felicen & de Guzman (2024), SENYAS: Filipino Sign Language recognition
@@ -48,24 +52,32 @@ def _ms(m: dict, d: int = 1) -> str:
     return _pct(m["mean"], d) + (f" ± {m['sd'] * 100:.{d}f}" if m.get("sd") is not None else "")
 
 
-def pick_runs(paths: cfg.Paths, category: str) -> dict[str, dict | None]:
+def pick_runs(paths: cfg.Paths, category: str, test1: str | None = None,
+              test2: str | None = None) -> dict[str, dict | None]:
     runs = [r for r in E.list_runs(paths, category=category) if r["complete"]]
     loso = [r for r in runs if r["test"] == "loso"]
     rand = [r for r in runs if r["test"] == "random"]
-    t2 = None
+    for rid, pool in ((test1, rand), (test2, loso)):
+        if rid and not any(r["run_id"] == rid for r in pool):
+            raise ds.PlainError(f"Run {rid} is not a finished test run of {category}.", "Choose another run.")
+    t2 = next((r for r in loso if r["run_id"] == test2), None) if test2 else None
     conf = paths.model_dir(category) / "config.json"
-    if conf.exists():
+    if t2 is None and conf.exists():
         src = json.loads(conf.read_text(encoding="utf-8")).get("from_run")
         t2 = next((r for r in loso if r["run_id"] == src), None)
     t2 = t2 or next((r for r in loso if r["canonical"]), None) or (loso[0] if loso else None)
-    v = t2["feature_version"] if t2 else None
-    t1 = next((r for r in rand if r["feature_version"] == v), None) or (rand[0] if rand else None)
-    fv = {}
-    if t2:
-        for ver in (1, 2):
-            fv[ver] = next((r for r in loso if r["feature_version"] == ver and r["seed"] == t2["seed"]
-                            and r["canonical"] == t2["canonical"] and r["mirror_aug"] == t2["mirror_aug"]), None)
-    return {"test1": t1, "test2": t2, "feature_v1": fv.get(1), "feature_v2": fv.get(2)}
+    t1 = next((r for r in rand if r["run_id"] == test1), None) if test1 else None
+    t1 = t1 or (rand[0] if rand else None)
+    return {"test1": t1, "test2": t2}
+
+
+def out_dir(paths: cfg.Paths, category: str) -> Path:
+    return paths.paper / category
+
+
+# the paper's own tables come first in tables.md
+PAPER_TABLES = ("table6_random", "table7_loso", "table7_loso_per_fold", "table6_random_per_sign",
+                "table7_loso_per_sign", "errors_random", "errors_loso")
 
 
 def _table_md(df: pd.DataFrame) -> str:
@@ -76,11 +88,24 @@ def _table_md(df: pd.DataFrame) -> str:
     return "\n".join(lines)
 
 
-def generate(ctx, category: str) -> dict:
+def _errors_line(err: pd.DataFrame, who: str) -> str:
+    if err.empty:
+        return "- Errors: none."
+    return (f"- Errors: {int(err['Count'].sum())} (" + "; ".join(
+        f"{r['True sign']} → {r['Predicted as']} ×{r['Count']}, {who} {r['Signer of the clips']}"
+        for _, r in err.iterrows()) + ").")
+
+
+def _folds_line(rounds: list[dict]) -> str:
+    bad = [(x["held_out"], T.fold_check(x)[1]) for x in rounds if not T.fold_check(x)[0]]
+    return "yes." if not bad else "no (" + "; ".join(f"test {g}: {', '.join(w)}" for g, w in bad) + ")."
+
+
+def generate(ctx, category: str, test1: str | None = None, test2: str | None = None) -> dict:
     s = cfg.load_settings()
     paths = cfg.Paths(s)
     data_dir = cfg.data_dir(s)
-    out = paths.paper
+    out = out_dir(paths, category)
     if out.exists():
         shutil.rmtree(out)
     figs, tabs = out / "figures", out / "tables"
@@ -94,11 +119,12 @@ def generate(ctx, category: str) -> dict:
     summary: list[str] = [f"# HUDYAT results: {category}", "",
                           f"Generated {datetime.now():%Y-%m-%d %H:%M} by the HUDYAT Trainer. Every number names the run "
                           "it comes from (work/experiments/<test>/<category>/<run ID>/).", ""]
-    runs = pick_runs(paths, category)
+    runs = pick_runs(paths, category, test1, test2)
     ctx.progress(0.05, "Dataset figures")
 
     # --- 1. dataset ---------------------------------------------------------------------------------
     signs = [x for x in ds.load_signs(data_dir) if x.category == category]
+    sign_name = {x.sign_id: x.sign_label for x in signs}
     kept = ds.kept_rows(data_dir)
     kc = kept[kept["category"] == category]
     if not kc.empty:
@@ -118,7 +144,7 @@ def generate(ctx, category: str) -> dict:
         hands = ds.clip_hands(data_dir)
         summary += ["## Dataset", "", f"- Category: {category}; {len(signs)} signs; {len(kc)} kept clips from "
                     f"{len(signers)} signers ({', '.join(f'{g} {hands.get(f, 'right')}' for g, f in ((g, kc[kc['signer'] == g]['file_path'].iloc[0]) for g in signers))}).",
-                    f"- `none` clips: {int((kept['category'] == cfg.NONE_CATEGORY).sum())}.", ""]
+                    f"- Model outputs: {len(signs)} classes, one per sign (no none class).", ""]
         idx = ds.read_index(paths)
         det = idx[(idx["category"] == category) & (idx["status"] != ds.STATUS_FAILED)]["hand_detect_rate"].dropna()
         if len(det):
@@ -129,7 +155,7 @@ def generate(ctx, category: str) -> dict:
             captions["detection_rate"] = ("Distribution of the hand detection rate inside the sign window per clip; "
                                           "clips left of the dashed line are excluded.")
         else:
-            missing.append("Hand detection rates: extract the landmarks first (step 2).")
+            missing.append("Hand detection rates: extract the landmarks first (Preprocess page).")
     else:
         missing.append(f"Dataset figures: no kept clips of {category}.")
 
@@ -139,22 +165,30 @@ def generate(ctx, category: str) -> dict:
     r1 = E.load_results(Path(t1["dir"])) if t1 else None
     if r1:
         G.curves(r1["histories"], figs / "test1_curves", **kw)
-        G.confusion(r1["pooled"]["confusion"], r1["labels"], figs / "test1_confusion", normalized=True, **kw)
+        G.confusion(r1["pooled"]["confusion"], [sign_name.get(x, x) for x in r1["labels"]], figs / "test1_confusion",
+                    both=True, **kw)
         G.per_sign_recall(r1["pooled"]["per_sign_recall"], figs / "test1_recall", **kw)
         made += ["test1_curves", "test1_confusion", "test1_recall"]
         captions.update({
             "test1_curves": "Test 1 (random 70/15/15 split): training and validation accuracy and loss per epoch.",
-            "test1_confusion": "Test 1: confusion matrix (% of each true sign). Test clips come from the same signers "
-                               "as the training clips.",
+            "test1_confusion": "Test 1: confusion matrix (count of test clips, with the % of each true sign). Test "
+                               "clips come from the same signers as the training clips.",
             "test1_recall": "Test 1: recall per sign; the dashed line marks the 70 % target."})
         sm = r1["summary"]
+        tables["table6_random"] = T.table6(r1, category, sign_name, SENYAS["test_accuracy"])
+        tables["table6_random_per_sign"] = T.per_sign_with_mean(r1, sign_name)
+        tables["errors_random"] = T.errors(T.read_predictions(Path(t1["dir"]), r1["rounds"]), sign_name)
+        T.confusion_counts_csv(tabs / "confusion_random_counts.csv", r1["pooled"]["confusion"], r1["labels"], sign_name)
         summary += ["## Test 1: random split (same signers)", "",
-                    f"- Accuracy {_pct(sm['accuracy']['mean'])}, macro precision {_pct(sm['macro_precision']['mean'])}, "
-                    f"macro recall {_pct(sm['macro_recall']['mean'])}, macro F1 {_pct(sm['macro_f1']['mean'])} "
-                    f"(run {t1['run_id']}, feature v{t1['feature_version']}).",
+                    f"- Accuracy {_pct(sm['accuracy']['mean'], 2)} (95 % CI {T.ci_text(r1['pooled']['confusion'])} %, "
+                    f"exact Clopper–Pearson, {r1['pooled']['n']} test clips), macro precision "
+                    f"{_pct(sm['macro_precision']['mean'], 2)}, macro recall {_pct(sm['macro_recall']['mean'], 2)}, "
+                    f"macro F1 {_pct(sm['macro_f1']['mean'], 2)} (run {t1['run_id']}, feature v{t1['feature_version']}).",
+                    f"- Lowest recall: {T.lowest(r1['pooled']['per_sign_recall'], sign_name)} %.",
+                    _errors_line(tables["errors_random"], "signer"),
                     "- Limitation: the test clips come from the same people the model trained on.", ""]
     else:
-        missing.append("Test 1 figures: run Test 1 (step 3).")
+        missing.append("Test 1 figures: run Test 1 (Test the model page).")
 
     # --- 3. Test 2 ------------------------------------------------------------------------------------
     ctx.progress(0.45, "Test 2 figures")
@@ -166,16 +200,30 @@ def generate(ctx, category: str) -> dict:
                          sm["accuracy"]["mean"], sm["accuracy"]["sd"], figs / "test2_round_accuracy", **kw)
         G.per_sign_recall(r2["pooled"]["per_sign_recall"], figs / "test2_recall",
                           {x["held_out"]: x["per_sign_recall"] for x in r2["rounds"]}, **kw)
-        G.confusion(r2["pooled"]["confusion"], r2["labels"], figs / "test2_confusion", normalized=True, **kw)
+        shown = [sign_name.get(x, x) for x in r2["labels"]]
+        G.confusion(r2["pooled"]["confusion"], shown, figs / "test2_confusion", both=True, **kw)
         G.curves(r2["histories"], figs / "test2_curves", **kw)
         made += ["test2_round_accuracy", "test2_recall", "test2_confusion", "test2_curves"]
+        for x in r2["rounds"]:
+            g = x["held_out"]
+            G.confusion(x["confusion"], shown, figs / f"test2_confusion_{g}", both=True, **kw)
+            made.append(f"test2_confusion_{g}")
+            captions[f"test2_confusion_{g}"] = (f"Test 2, fold with {g} as the test signer: confusion matrix (count of "
+                                                "test clips, with the % of each true sign).")
+            T.confusion_counts_csv(tabs / f"confusion_loso_test{g}_counts.csv", x["confusion"], r2["labels"], sign_name)
+        T.confusion_counts_csv(tabs / "confusion_loso_counts.csv", r2["pooled"]["confusion"], r2["labels"], sign_name)
+        tables["table7_loso"] = T.table7(r2, category, sign_name)
+        tables["table7_loso_per_fold"] = T.table7_folds(r2, sign_name)
+        tables["table7_loso_per_sign"] = T.per_sign_with_mean(r2, sign_name)
+        tables["errors_loso"] = T.errors(T.read_predictions(Path(t2["dir"]), r2["rounds"]), sign_name)
         n = len(r2["rounds"])
         captions.update({
             "test2_round_accuracy": f"Test 2 (leave-one-signer-out, {n} rounds): test accuracy per held-out signer; "
                                     "the line and band show the mean ± SD.",
             "test2_recall": "Test 2: recall per sign over all rounds (bars) and per round (dots); the dashed line marks "
                             "the 70 % target.",
-            "test2_confusion": "Test 2: confusion matrix summed over all rounds (% of each true sign).",
+            "test2_confusion": "Test 2: confusion matrix summed over all rounds (count of test clips, with the % of "
+                               "each true sign).",
             "test2_curves": "Test 2: training and validation accuracy and loss per epoch; thin lines are single rounds, "
                             "the band is the mean ± SD across rounds."})
         tables["per_round"] = pd.DataFrame(
@@ -207,6 +255,8 @@ def generate(ctx, category: str) -> dict:
                     f"- Accuracy {_ms(sm['accuracy'])}; macro precision {_ms(sm['macro_precision'])}; macro recall "
                     f"{_ms(sm['macro_recall'])}; macro F1 {_ms(sm['macro_f1'])} (mean ± SD across rounds).",
                     f"- Lowest per-sign recall: {worst[1]} {_pct(worst[0])}.",
+                    "- Every fold passes the benchmark by itself: " + _folds_line(r2["rounds"]),
+                    _errors_line(tables["errors_loso"], "test signer"),
                     f"- Targets (≥ 85 % accuracy and macro P/R/F1, every sign ≥ 70 %): "
                     f"{'PASS' if r2['pass'] else 'FAIL'}" + (f" ({'; '.join(r2['reasons'])})" if r2["reasons"] else "")
                     + ".", f"- Inference: {r2['ms_per_sample']:.1f} ms per sample on the training laptop's CPU.", ""]
@@ -232,29 +282,8 @@ def generate(ctx, category: str) -> dict:
                     f"{_pct(h['auto_correct']['mirrored'])} (mirrored) of the test clips.",
                     "- Mirrored clips only simulate left-handed signers; real left-handed testers are still needed.", ""]
     else:
-        missing.append("Test 2 figures and tables: run Test 2 (step 3).")
-        missing.append("Handedness figure: run Test 2 (step 3).")
-
-    # --- 5. feature versions --------------------------------------------------------------------------
-    ctx.progress(0.6, "Feature versions")
-    fv = {v: runs[f"feature_v{v}"] for v in (1, 2)}
-    if all(fv.values()):
-        res = {v: E.load_results(Path(fv[v]["dir"])) for v in (1, 2)}
-        acc = [res[v]["summary"]["accuracy"] for v in (1, 2)]
-        f1 = [res[v]["summary"]["macro_f1"] for v in (1, 2)]
-        G.grouped_bars(["v1: hand shapes", "v2: shapes + movement"],
-                       {"Accuracy": [a["mean"] for a in acc], "Macro F1": [f["mean"] for f in f1]},
-                       figs / "feature_versions", "Test 2 result (%)",
-                       {"Accuracy": [a["sd"] for a in acc], "Macro F1": [f["sd"] for f in f1]}, **kw)
-        made.append("feature_versions")
-        captions["feature_versions"] = ("Feature version 1 (hand shapes) vs 2 (hand shapes + movement): Test 2 mean ± SD "
-                                        "across rounds, same seed and settings.")
-        summary += ["## Feature versions (Test 2)", "",
-                    f"- v1: accuracy {_ms(acc[0])}, macro F1 {_ms(f1[0])} (run {fv[1]['run_id']}).",
-                    f"- v2: accuracy {_ms(acc[1])}, macro F1 {_ms(f1[1])} (run {fv[2]['run_id']}).",
-                    "- Not chosen automatically; with few signers the difference may be within the SD.", ""]
-    else:
-        missing.append("v1 vs v2 figure: run Test 2 with Features = Both (same seed and settings).")
+        missing.append("Test 2 figures and tables: run Test 2 (Test the model page).")
+        missing.append("Handedness figure: run Test 2 (Test the model page).")
 
     # --- 6. live test -----------------------------------------------------------------------------------
     ctx.progress(0.75, "Live test")
@@ -289,7 +318,7 @@ def generate(ctx, category: str) -> dict:
                     "- By tester hand: " + ", ".join(f"{k or 'not recorded'} {_pct(v)}" for k, v in hand.items()) + ".",
                     ""]
     else:
-        missing.append("Live test figures: run the live test in Test mode (step 5).")
+        missing.append("Live test figures: run the live test in Test mode (Live test page).")
 
     # --- 7. benchmark -------------------------------------------------------------------------------------
     if r2:
@@ -314,7 +343,8 @@ def generate(ctx, category: str) -> dict:
     # --- files -----------------------------------------------------------------------------------------
     ctx.progress(0.9, "Tables and summary")
     md = [f"# Tables: {category}", ""]
-    for name, df in tables.items():
+    for name in [t for t in PAPER_TABLES if t in tables] + [t for t in tables if t not in PAPER_TABLES]:
+        df = tables[name]
         df.to_csv(tabs / f"{name}.csv", index=False, quoting=csv.QUOTE_MINIMAL, encoding="utf-8")
         md += [f"## {name.replace('_', ' ').capitalize()}", "", _table_md(df), ""]
     (tabs / "tables.md").write_text("\n".join(md), encoding="utf-8")
@@ -325,14 +355,13 @@ def generate(ctx, category: str) -> dict:
     if missing:
         summary += ["## Not made yet", ""] + [f"- {m}" for m in missing] + [""]
     summary += ["## Still needs real data", "", "- Signers S4–S7 (more Test 2 rounds).",
-                "- `none` clips, so the model can say “not a sign”.",
                 "- Real left-handed testers (the mirrored clips only simulate them).", ""]
     (out / "results_summary.md").write_text("\n".join(summary), encoding="utf-8")
     meta = {"category": category, "created": datetime.now().isoformat(timespec="seconds"),
             "runs": {k: (v["run_id"] if v else None) for k, v in runs.items()}, "figures": made, "missing": missing,
             "senyas": SENYAS}
     (out / "paper.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    zp = out.parent / "paper.zip"
+    zp = out.parent / f"{category}_paper.zip"
     with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(out.rglob("*")):
             if p.is_file():
@@ -346,5 +375,5 @@ def generate(ctx, category: str) -> dict:
     return {"message": msg, "figures": made, "missing": missing, "zip": str(final_zip)}
 
 
-def run(ctx, category: str) -> dict:
-    return generate(ctx, category)
+def run(ctx, category: str, test1: str | None = None, test2: str | None = None) -> dict:
+    return generate(ctx, category, test1, test2)

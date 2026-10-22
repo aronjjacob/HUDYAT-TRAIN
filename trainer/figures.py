@@ -64,8 +64,9 @@ def _pct_axis(ax, axis: str = "y") -> None:
 
 
 # ----------------------------------------------------------------------------
-def confusion(cm, labels: list[str], path: Path, normalized: bool = False, **kw) -> list[Path]:
-    """Rows = true sign, columns = predicted sign. normalized: share of each true sign (row) in %."""
+def confusion(cm, labels: list[str], path: Path, normalized: bool = False, both: bool = False, **kw) -> list[Path]:
+    """Rows = true sign, columns = predicted sign. normalized: share of each true sign (row) in %.
+    both: the count with the row % under it (count only when there are more than 12 signs, to stay readable)."""
     style()
     cm = np.asarray(cm, dtype=float)
     rows = cm.sum(axis=1, keepdims=True)
@@ -85,7 +86,10 @@ def confusion(cm, labels: list[str], path: Path, normalized: bool = False, **kw)
     for i in range(n):
         for j in range(n):
             if cm[i, j]:
-                txt = f"{frac[i, j] * 100:.0f}" if normalized else f"{int(cm[i, j])}"
+                if both:
+                    txt = f"{int(cm[i, j])}\n{frac[i, j] * 100:.0f}%" if n <= 12 else f"{int(cm[i, j])}"
+                else:
+                    txt = f"{frac[i, j] * 100:.0f}" if normalized else f"{int(cm[i, j])}"
                 ax.text(j, i, txt, ha="center", va="center", fontsize=fs,
                         color="white" if frac[i, j] > 0.55 else TEXT)
     for s in ax.spines.values():

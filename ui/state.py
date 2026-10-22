@@ -1,4 +1,4 @@
-"""What exists on disk, the state of each of the 6 steps (done / ready / locked), and the category picker."""
+"""What exists on disk, the pages of the menu, and the category picker."""
 
 from __future__ import annotations
 
@@ -11,9 +11,10 @@ import streamlit as st
 from trainer import dataset as ds
 from trainer import settings as cfg
 
-STEPS = [("data", "Data"), ("preprocess", "Preprocess"), ("test", "Test the model"), ("final", "Final model"),
-         ("live", "Live test"), ("paper", "Results for the paper")]
-DONE, READY, LOCKED = "done", "ready", "locked"
+# The menu: every page can be opened at any time (a page that needs something says what, in plain words).
+PAGES = [("data", "Data", ":material/folder_open:"), ("preprocess", "Preprocess", ":material/back_hand:"),
+         ("test", "Test the model", ":material/fact_check:"), ("final", "Train model", ":material/model_training:"),
+         ("live", "Live test", ":material/videocam:"), ("paper", "Results for the paper", ":material/article:")]
 
 
 def _mtime(p: Path) -> float:
@@ -76,6 +77,7 @@ class Snapshot:
     n_todo: int = 0                    # clips to extract (new, failed, or in the old 128 format)
     n_old: int = 0                     # of those: extracted before v2
     n_rich: int = 0                    # samples ready for the tests
+    by_cat: dict = field(default_factory=dict)            # {category: (kept clips, to extract)}
     model_cats: list[str] = field(default_factory=list)
     runs: list[dict] = field(default_factory=list)
     finals: list[str] = field(default_factory=list)       # categories with a final model (v2)
@@ -126,53 +128,18 @@ def snapshot() -> Snapshot:
         snap.n_todo = sum(f not in rich for f in files)
         snap.n_old = sum(f in old_files for f in files)
         snap.n_rich = len(files) - snap.n_todo
+        for c, f in zip(snap.kept["category"], files):
+            n, t = snap.by_cat.get(c, (0, 0))
+            snap.by_cat[c] = (n + 1, t + (f not in rich))
     from trainer.experiments import list_runs
     from trainer.train import model_exists
     snap.runs = list_runs(paths)
     snap.finals = [c for c in snap.model_cats
                    if model_exists(paths, c) and (paths.model_dir(c) / "preprocess.json").exists()]
-    snap.exported = [c for c in snap.finals if (paths.model_dir(c) / "tfjs" / "model.json").exists()]
+    from trainer.app_export import last_export
+    snap.exported = [c for c in snap.finals if last_export(paths, c)]
     snap.live_cats = sorted(p.stem for p in paths.live_tests.glob("*.csv")) if paths.live_tests.exists() else []
     return snap
-
-
-def step_states(snap: Snapshot) -> dict[str, tuple[str, str]]:
-    """{step: (state, short reason)}."""
-    if not snap.ok:
-        return {k: (LOCKED, "Choose the dataset first.") for k, _ in STEPS}
-    out: dict[str, tuple[str, str]] = {}
-    has = not snap.kept.empty
-    out["data"] = (DONE, "") if has else (READY, "Nothing recorded yet.")
-    if not has:
-        out["preprocess"] = (LOCKED, "No kept clips yet.")
-    elif snap.n_todo:
-        out["preprocess"] = (READY, f"{snap.n_todo} clip(s) to extract.")
-    else:
-        out["preprocess"] = (DONE, "")
-    done_runs = [r for r in snap.runs if r["state"] == "done"]
-    if not snap.n_rich:
-        out["test"] = (LOCKED, "Extract landmarks first (step 2).")
-    else:
-        out["test"] = (DONE, "") if done_runs else (READY, "")
-    if not snap.n_rich:
-        out["final"] = (LOCKED, "Extract landmarks first (step 2).")
-    elif snap.finals and all(c in snap.exported for c in snap.finals):
-        out["final"] = (DONE, "")
-    else:
-        out["final"] = (READY, "" if done_runs else "Test the model first (recommended).")
-    out["live"] = ((LOCKED, "Train a final model first (step 4).") if not snap.finals
-                   else (DONE, "") if snap.live_cats else (READY, ""))
-    figs = snap.paths.paper / "figures"
-    out["paper"] = ((LOCKED, "Run a test first (step 3).") if not done_runs
-                    else (DONE, "") if figs.exists() and any(figs.glob("*.png")) else (READY, ""))
-    return out
-
-
-def next_step(states: dict[str, tuple[str, str]]) -> str | None:
-    for k, _ in STEPS:
-        if states[k][0] == READY:
-            return k
-    return None
 
 
 # ----------------------------------------------------------------------------

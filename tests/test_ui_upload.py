@@ -1,5 +1,5 @@
 """UI test of the upload path: Data page -> upload a .zip of photos -> Scan -> Import -> Preprocess ->
-Test 1 (Test 2 is locked for photos) -> Final model -> Export, all by clicking in the real app (headless Chromium).
+Test 1 (Test 2 is greyed out for photos) -> Train model -> Export, all by clicking in the real app (headless Chromium).
 
 Uses 3 letters x 30 photos of the alphabet-static dataset from Downloads (skipped when it is not there).
 Screenshots: docs/screenshots/v2/upload_*.png
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from test_ui import assert_clean, click, free_port, open_page, set_number, settle, shoot, wait_job
+from test_ui import assert_clean, click, free_port, open_page, set_number, settle, shoot, train_quickly, wait_job
 from trainer.settings import PROJECT_DIR
 
 PHOTOS = Path.home() / "Downloads" / "alphabet-static" / "Collated"
@@ -85,15 +85,15 @@ def test_scan_then_import_zip(pg, upapp):
 
 def test_preprocess_and_test_1_only(pg, upapp):
     open_page(pg, upapp, "preprocess")
-    click(pg, r"Extract landmarks \(90 clips\)")
+    click(pg, r"^Extract \(90 new clips\)")
     assert "Extracted" in wait_job(pg, upapp, "preprocess")
     open_page(pg, upapp, "test")
     assert pg.get_by_role("button", name="Run Test 2", exact=True).is_disabled()
-    assert pg.get_by_text("Photos have no signer IDs", exact=False).count() >= 1
+    assert pg.get_by_text("Photos have no signers", exact=False).count() >= 1
     pg.get_by_text("Settings for this run").click()
     settle(pg, 600)
-    set_number(pg, "Epochs (maximum)", 6)
-    set_number(pg, "Augmented copies", 1)
+    set_number(pg, "Max epochs", 6)
+    set_number(pg, "Extra copies", 1)
     set_number(pg, "Batch", 16)
     click(pg, "^Run Test 1$")
     wait_job(pg, upapp, "test 1")
@@ -104,13 +104,15 @@ def test_preprocess_and_test_1_only(pg, upapp):
 
 def test_final_model_and_export(pg, upapp):
     open_page(pg, upapp, "final")
-    click(pg, "^Train final model$")
-    wait_job(pg, upapp, "final model")
+    train_quickly(pg)
+    click(pg, "^Train model$")
+    wait_job(pg, upapp, "train model")
     open_page(pg, upapp, "final")
-    click(pg, "^Export to TF.js$")
+    click(pg, "^Export for the app$")
     wait_job(pg, upapp, "export")
     open_page(pg, upapp, "final")
     assert pg.get_by_text("Exported and checked", exact=False).count() == 1
-    tfjs = next((upapp["root"] / "work" / "imports" / "alphabet_mini").rglob("tfjs"))
-    assert (tfjs / "model.json").exists() and (tfjs / "preprocess.json").exists()
+    out = next((upapp["root"] / "work" / "imports" / "alphabet_mini" / "work" / "exports").iterdir())
+    assert out.name.endswith("-dabest-alphabet-mini-v1")
+    assert (out / "model.json").exists() and (out / "weights.bin").exists() and (out / "parity.json").exists()
     shoot(pg, "upload_4_final")

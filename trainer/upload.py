@@ -239,8 +239,7 @@ def prepare(data: Path, name: str) -> UploadResult:
         lines = ["category,sign_id,sign_label,reps,hands,mirror_ok"]
         for c, s in pairs:
             lab = labels_text.get(s, s) if res.layout.startswith("one folder") else s.replace("_", " ").title()
-            reps = 10 if c == cfg.NONE_CATEGORY else 15
-            lines.append(f"{c},{s},{lab},{reps},1,0")
+            lines.append(f"{c},{s},{lab},15,1,0")
         (data / "signs.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
     res.labels = dict(Counter(r["sign_id"] for r in rows))
     return res

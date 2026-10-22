@@ -20,17 +20,16 @@ MODEL_PATH = PROJECT_DIR / "models" / "hand_landmarker.task"
 MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 
 SIGNERS = ("S1", "S2", "S3", "S4", "S5", "S6", "S7")
-NONE_CATEGORY = "none"
-NONE_SIGN = "none"
+NONE_CATEGORY = "none"                            # not a sign: ignored if a dataset has it (models know only signs)
 EXCLUDED_CATEGORIES = ("alphabet_static_test",)   # test set of the separate static A-Y photo model
 
 DEFAULTS = {
     "data_dir": "",                 # chosen on first run
     "work_dir": "work",             # relative to the project folder, or absolute
-    "min_hand_detect_rate": 0.80,   # clips below this (inside the sign window) are left out, except none
+    "min_hand_detect_rate": 0.80,   # clips below this (inside the sign window) are left out
     "camera": None,                 # None = use the recorder's settings.json
     "backend": None,
-    "confidence_threshold": 0.70,   # live test: below this shows "Not sure, try again"
+    "confidence_threshold": 0.85,   # live test: below this shows "Not sure, try again"
     "default_hand": "auto",         # live test: the tester's hand (right / left / auto)
 }
 
@@ -109,6 +108,7 @@ class Paths:
 
     def __init__(self, settings: dict | None = None) -> None:
         self.work = work_dir(settings)
+        self.dataset = import_name(data_dir(settings), settings) or "recorder"     # name used in export folders
         self.landmarks = self.work / "landmarks"
         self.index_csv = self.work / "landmarks_index.csv"
         self.duplicate_log = self.work / "landmarks_duplicate_handedness.log"
@@ -120,6 +120,7 @@ class Paths:
         self.live_tests = self.work / "live_tests"
         self.experiments = self.work / "experiments"          # Test 1 / Test 2 runs: <test>/<category>/<run_id>/
         self.paper = self.work / "paper"                      # figures and tables for the paper
+        self.exports = self.work / "exports"                  # named folders for the HUDYAT app (app_export.py)
         self.jobs = self.work / "jobs"
         self.lock = work_root(settings) / "job.lock"        # one job at a time, whatever the dataset
         self.preview_cache = self.work / "preview_cache"

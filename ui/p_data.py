@@ -15,8 +15,7 @@ from .common import banner, esc, note, page_header, section, stats, table
 
 
 def render(snap: state.Snapshot) -> None:
-    page_header("Step 1", "Data", "Choose the recordings to train on and check them. Nothing here changes the "
-                                  "original files.")
+    page_header(None, "Data", "Check what was recorded.")
     if not snap.ok:
         data_source.missing(snap)
         return
@@ -57,20 +56,17 @@ def overview(snap: state.Snapshot) -> None:
     target = sum(s.reps for s in model_signs) * len(cfg.SIGNERS)
     hand_txt = ("all right-handed" if not lefties else f"{len(lefties)} left-handed")
     stats([("Signers", f"{len(signers)} · {hand_txt}", ""), ("Signs", len(model_signs), ""),
-           ("Kept clips", len(kept[kept["category"].isin(snap.model_cats + [cfg.NONE_CATEGORY])]), ""),
+           ("Kept clips", len(kept[kept["category"].isin(snap.model_cats)]), ""),
            ("Clips still to record", f"{missing} of {target}", "warn" if missing else "ok")])
     note("Signers: " + " · ".join(f"<b style='color:#1A1A1A'>{g}</b> {'/'.join(h)}-handed" for g, h in by_signer.items())
          + ". The hand comes from the recorder's metadata (signing_hand).")
 
     warnings = []
-    if not (kept["category"] == cfg.NONE_CATEGORY).any():
-        warnings.append(("No `none` clips: the model can't say “not a sign”.",
-                         "Record `none` takes (hands resting or moving without signing) for each signer."))
     if not lefties:
         warnings.append(("Only right-handed signers.",
-                         "Left-handed learners are covered by the canonical hand (step 3, Settings for this run) "
+                         "Left-handed learners are covered by the canonical hand (Test the model page, Settings for this run) "
                          "and checked by the left-hand test on mirrored clips; real left-handed testers are still "
-                         "needed (step 5)."))
+                         "needed (Live test page)."))
     absent = [g for g in cfg.SIGNERS if g not in signers]
     if absent:
         warnings.append((f"No clips yet from {', '.join(absent)}.",
@@ -85,7 +81,7 @@ def overview(snap: state.Snapshot) -> None:
         u = ds.usable_samples(snap.paths, snap.data_dir, snap.settings)
         low = int(u["excluded_reason"].str.startswith("hand detection").sum())
         if low:
-            warnings.append((f"{low} clip(s) have low hand detection and are left out.", "See step 2 (Preprocess)."))
+            warnings.append((f"{low} clip(s) have low hand detection and are left out.", "See the Preprocess page."))
     if warnings:
         st.html('<div class="hb hb-warning">' + "".join(
             f'<div style="margin:2px 0 6px 0"><b>{esc(w)}</b><span class="hint">{esc(h)}</span></div>'
@@ -94,9 +90,8 @@ def overview(snap: state.Snapshot) -> None:
     if other:
         note(f"Ignored everywhere: {', '.join(other)} rows (e.g. the imported FSL-105 public clips).")
 
-    section("Clips per sign and signer", "kept clips; the target is the recorder's takes per sign")
-    cats = snap.model_cats + ([cfg.NONE_CATEGORY] if any(s.category == cfg.NONE_CATEGORY for s in snap.signs) else [])
-    cat = state.pick_category(cats, "data")
+    section("Clips per sign and signer")
+    cat = state.pick_category(snap.model_cats, "data")
     cs = [s for s in snap.signs if s.category == cat]
     rows, classes = [], {}
     for i, s in enumerate(cs):
@@ -132,12 +127,12 @@ def photo_overview(snap: state.Snapshot) -> None:
 
 # ----------------------------------------------------------------------------
 def viewer(snap: state.Snapshot) -> None:
-    section("Look at a clip", "the video as recorded next to its landmark skeleton; reject clips that are wrong")
+    section("Look at a clip", "reject clips that are wrong")
     kept = snap.kept
     names = {s.sign_id: s.sign_label for s in snap.signs}
     dec = ds.latest_decisions(snap.paths)
     c1, c2, c3, c4 = st.columns(4)
-    cats = [c for c in snap.model_cats + [cfg.NONE_CATEGORY] if (kept["category"] == c).any()]
+    cats = [c for c in snap.model_cats if (kept["category"] == c).any()]
     if not cats:
         return
     cat = c1.selectbox("Category", cats, key="dt_v_cat")
@@ -176,9 +171,9 @@ def viewer(snap: state.Snapshot) -> None:
                 media.skeleton(sample, int(float(r["n_frames"] or 1)), int(float(r["trim_start"] or 0)),
                                int(float(r["trim_end"] or 0)), float(r["fps"] or 30))
             except (OSError, ValueError):
-                note("The landmark sample could not be read. Extract it again on step 2.")
+                note("The landmark sample could not be read. Extract it again on the Preprocess page.")
         else:
-            note("Not extracted yet: the skeleton appears after step 2 (Preprocess).")
+            note("Not extracted yet: the skeleton appears after extracting it on the Preprocess page.")
     d = dec.get(f)
     rejected = bool(d and d.get("decision") == "rejected")
     if rejected:
@@ -198,8 +193,7 @@ def viewer(snap: state.Snapshot) -> None:
             ds.add_validation(snap.paths, f, "rejected", reason.strip(), reviewer.strip())
             st.rerun()
     with st.expander("Details"):
-        note(f"File: {esc(f)}<br>Decisions are saved in {esc(snap.paths.validation_csv)} (never in the recorder's "
-             "files). The last decision counts.")
+        note(f"File: {esc(f)}")
 
 
 # ----------------------------------------------------------------------------
@@ -235,27 +229,12 @@ def combine_panel(snap: state.Snapshot) -> None:
     left = [by_id[i] for i in by_id if i not in keep]
     if left:
         note("Left out: " + ", ".join(f"{it.label} ({it.kind}, {it.part.dataset_label})" for it in left) + ".")
-    nones = []
-    for ds_label, path in data_source.available():
-        try:
-            k = ds.kept_rows(path)
-        except Exception:  # noqa: BLE001
-            continue
-        n = int((k["category"] == cfg.NONE_CATEGORY).sum()) if not k.empty else 0
-        if n:
-            nones.append((path, f"{ds_label} ({n} clips)"))
-    opts = [None] + [p for p, _ in nones]
-    none_lab = dict(nones)
-    none_from = st.selectbox("Add the 'none' class (hands idle / no sign) from", opts, key="dt_cb_none",
-                             format_func=lambda p: "no none class" if p is None else none_lab[p])
-    if not nones:
-        note("No dataset has 'none' clips yet, so the combined model has no none class.")
-    name = st.text_input("Name of the combined dataset", value="alphabet", key="dt_cb_name")
+    name =st.text_input("Name of the combined dataset", value="alphabet", key="dt_cb_name")
     chosen_items = [by_id[i] for i in keep]
     if st.button("Create combined dataset", key="dt_cb_go", type="primary", disabled=len(chosen_items) < 2):
         with st.spinner("Combining (reusing extracted samples)..."):
             try:
-                res = combine(name or "combined", chosen_items, none_from)
+                res = combine(name or "combined", chosen_items)
             except ds.PlainError as e:
                 banner("error", e.message, e.hint)
                 return

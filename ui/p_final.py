@@ -1,20 +1,22 @@
-"""Step 4: Final model: train the model the app will use on every signer, then export it to TF.js."""
+"""Train model: train one model per category on the extracted landmarks (every signer), straight away or with the
+settings of a test run, then export it for the HUDYAT app. "All categories" trains one model each, one after another."""
 
 from __future__ import annotations
 
-import json
 
 import streamlit as st
 
 from trainer import experiments as E
-from trainer.tfjs_export import exported_files
+from trainer.app_export import exported_files, last_export
 from trainer.train import load_config
 
 from . import data_source, state
 from .common import (banner, esc, files_table, history_chart, job_button, job_monitor, note, page_header, pct,
-                     section, stats)
+                     section, stats, table)
+from .p_test import settings_box
 
-DEFAULT = "__defaults__"
+ALL = "__all__"
+OWN, FROM_RUN = "own", "run"
 
 
 def _live() -> None:
@@ -30,68 +32,95 @@ def _live() -> None:
 
 
 def render(snap: state.Snapshot) -> None:
-    page_header("Step 4", "Final model",
-                "Trains the model the app will use on every signer's clips (15 % kept back to know when to stop), "
-                "with the settings of a test you choose. Then exports it for the browser app.")
+    page_header(None, "Train model", "Train the final model with every signer, then export it for the app.")
     if not snap.ok:
         data_source.missing(snap)
         return
     if not snap.n_rich:
-        banner("info", "No landmarks yet.", "Extract them on step 2 (Preprocess) and test the model on step 3.")
+        banner("info", "No landmarks yet.", "Extract them on the Preprocess page.")
         return
-    cat = state.pick_category(snap.model_cats, "final")
-    runs = [r for r in snap.runs if r["category"] == cat and r["complete"]]
-    opts = [r["run_id"] for r in runs] + [DEFAULT]
-    lab = {r["run_id"]: f"{E.SHORT[r['test']]} · v{r['feature_version']} · canonical hand "
-                        f"{'on' if r['canonical'] else 'off'} · accuracy {pct(r['accuracy_mean'])} · "
-                        f"{r['created'].replace('T', ' ')[:16]}" for r in runs}
-    lab[DEFAULT] = "Default settings (no test run)"
-    if not runs:
-        banner("info", f"No finished test of {cat} yet.",
-               "Run Test 2 on step 3 first, so you know how well these settings work for new people.")
-    pick = st.selectbox("Use the settings of", opts, format_func=lab.get, key="fm_run")
-    from_run = None if pick == DEFAULT else pick
-    args = ["--category", cat] + (["--from-run", from_run] if from_run else [])
-    if cat in snap.finals:
-        note("Training again replaces the current final model of this category (and its export).")
-    job_button("train", "Train final model", args, None, key="fm_train")
+    cats = snap.model_cats
+    opts = [ALL] + cats if len(cats) > 1 else cats
+    cat = state.pick_category(opts, "final", fmt=lambda c: f"All categories ({len(cats)} models, one after another)"
+                              if c == ALL else c)
+    runs = [r for r in snap.runs if cat != ALL and r["category"] == cat and r["complete"]]
+    how = OWN
+    if runs:
+        how = st.radio("Settings", [OWN, FROM_RUN], horizontal=True, key="fm_how",
+                       format_func={OWN: "Choose them here", FROM_RUN: "Use the settings of a test run"}.get)
+    if how == FROM_RUN:
+        lab = {r["run_id"]: f"{E.SHORT[r['test']]} · v{r['feature_version']} · canonical hand "
+                            f"{'on' if r['canonical'] else 'off'} · accuracy {pct(r['accuracy_mean'])} · "
+                            f"{r['created'].replace('T', ' ')[:16]}" for r in runs}
+        pick = st.selectbox("Test run", list(lab), format_func=lab.get, key="fm_run")
+        args = ["--from-run", pick]
+    else:
+        args = settings_box(snap, key="fm", title="Training settings")
+    targets = cats if cat == ALL else [cat]
+    if any(c in snap.finals for c in targets):
+        note("Training again replaces the current model.")
+    label = f"Train {len(cats)} models" if cat == ALL else "Train model"
+    job_button("train", label, ["--category", *(["all"] if cat == ALL else [cat]), *args], None, key="fm_train")
     job_monitor("train", while_running=_live)
 
+    if cat == ALL:
+        overview(snap, cats)
+        return
     if cat not in snap.finals:
         return
     conf = load_config(snap.paths, cat) or {}
-    section("Final model", conf.get("model_run_id", ""))
+    section("Trained model", conf.get("model_run_id", ""))
     stats([("Validation accuracy", pct(conf.get("best_val_accuracy")), ""),
            ("Best epoch", f"{conf.get('best_epoch', '—')} of {conf.get('epochs_run', '—')}", ""),
            ("Clips", f"{conf.get('n_train', 0) + conf.get('n_val', 0)}", ""),
            ("Signers", ", ".join(conf.get("signers", [])), ""),
            ("Features", f"v{conf.get('feature_version')}", "")])
     o = conf.get("opts", {})
-    note(f"Settings of {esc(conf.get('from_run') or 'the defaults')}: canonical hand "
-         f"{'on' if o.get('canonical') else 'off'}, mirror augmentation {'on' if o.get('mirror_aug') else 'off'}, "
-         f"epochs ≤ {o.get('epochs')}, seed {o.get('seed')}. Validation accuracy is only a training check; the "
-         "honest number for new people is Test 2.")
+    note(f"Settings: {esc(conf.get('from_run') or 'default')} · left-hand support "
+         f"{'on' if o.get('canonical') else 'off'} · seed {o.get('seed')}")
     hist = snap.paths.model_dir(cat) / "history.csv"
     if hist.exists():
         import pandas as pd
         history_chart(pd.read_csv(hist), height=180)
 
-    section("Export to TF.js", "for the browser app")
-    job_button("export", "Export to TF.js", ["--category", cat], None, key="fm_export")
+    section("Export for the HUDYAT app", "model.json, weights.bin, parity.json")
+    job_button("export", "Export for the app", ["--category", cat], None, key="fm_export")
     job_monitor("export")
-    v = snap.paths.model_dir(cat) / "tfjs" / "verify.json"
-    if v.exists():
-        chk = json.loads(v.read_text(encoding="utf-8"))
+    chk = last_export(snap.paths, cat)
+    if chk:
         if chk.get("model_run_id") not in (None, conf.get("model_run_id")):
             banner("warning", "This export is of an older model.", "Export again.")
         elif chk.get("ok"):
-            banner("success", "Exported and checked: the TF.js files predict the same as the trained model.",
-                   f"{chk['n_samples']} clips, same top guess {chk['same_top1']:.0%}, largest difference "
-                   f"{chk['max_abs_diff']:.1e}.")
+            banner("success", "Exported and checked.", f"Version {chk['version']}: same answers on "
+                                                         f"{chk['same_top1']:.0%} of {chk['n_samples']} test clips.")
         else:
-            banner("error", "Export check failed: the TF.js files predict differently.", "Send the log to the developers.")
-        note("Copy the whole tfjs folder into the browser app. preprocess.json says how to build the input "
-             "(feature version, hand rule, trim and MediaPipe values); labels.json gives the order of the outputs.")
+            banner("error", "Export check failed.", "Send the log to the developers.")
+        name = chk["export_name"]
+        note(f"Saved as <b>{esc(name)}</b>. Its README.txt says where each file goes in the HUDYAT app.")
         with st.expander("Details"):
             files_table(exported_files(snap.paths, cat), snap.paths.work)
-            note(f"Folder: {esc(snap.paths.model_dir(cat) / 'tfjs')}")
+            note(f"Folder: {esc(snap.paths.exports / name)}")
+
+
+def overview(snap: state.Snapshot, cats: list[str]) -> None:
+    """All categories: which have a model and an export, and one button to export them all."""
+    rows = []
+    for c in cats:
+        conf = load_config(snap.paths, c) if c in snap.finals else None
+        rows.append({"Category": c, "Model": "trained" if conf else "—",
+                     "Validation accuracy": pct(conf.get("best_val_accuracy")) if conf else "—",
+                     "Features": f"v{conf.get('feature_version')}" if conf else "—",
+                     "Trained": (conf.get("date") or "").replace("T", " ")[:16] if conf else "—",
+                     "Exported": "yes" if c in snap.exported else "—"})
+    section("Models", f"{len(snap.finals)} of {len(cats)} categories trained")
+    import pandas as pd
+    table(pd.DataFrame(rows))
+    if not snap.finals:
+        return
+    section("Export for the HUDYAT app", "model.json, weights.bin, parity.json")
+    pick = st.multiselect("Models to export", snap.finals, default=snap.finals, key="fm_export_pick")
+    job_button("export", f"Export {len(pick)} for the app", ["--category", *pick],
+               None if pick else "Tick at least one model to export.", key="fm_export_all")
+    job_monitor("export")
+    note(f"Each one is saved as its own folder in {esc(snap.paths.exports)}, named "
+         f"&lt;category&gt;-dabest-{esc(snap.paths.dataset)}-v1.")

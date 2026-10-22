@@ -2,11 +2,12 @@
 so every step can also run without the UI:
 
   python extract.py [--all] [--category C ...]
-  python experiment.py --test random|loso --category C|all [--feature-version 1 2] [--no-canonical] [--mirror-aug]
-                       [--epochs 150 --batch 32 --aug 5 --seed 42]      (several versions = one run each)
+  python experiment.py --test random|loso --category C|all [--no-canonical] [--mirror-aug]
+                       [--epochs 150 --batch 32 --aug 5 --seed 42]
   python experiment.py --resume RUN_ID
-  python train.py --category C [--from-run RUN_ID]                      (the final model)
-  python export_tfjs.py --category C|all
+  python train.py --category C [C ...]|all [--from-run RUN_ID] [--no-canonical]
+                  [--epochs 150 ...]                                     (one model per category)
+  python export_model.py --category C [C ...]|all          (the HUDYAT app's model files)
   python paper.py --category C                                         (figures + tables for the paper)
   python live_test.py --category C [--mode test --tester T --tester-hand right|left --target SIGN --trials 25]
 """
@@ -49,7 +50,6 @@ def main(job: str, argv: list[str] | None = None) -> int:
     elif job == "experiment":
         p.add_argument("--test", choices=["random", "loso"])
         p.add_argument("--category", nargs="+", help="one or more categories, or all")
-        p.add_argument("--feature-version", type=int, nargs="+", choices=[1, 2], default=[1])
         p.add_argument("--no-canonical", action="store_true", help="do not mirror left-handed clips")
         p.add_argument("--mirror-aug", action="store_true", help="mirror a share of the training clips")
         p.add_argument("--mirror-share", type=float)
@@ -61,17 +61,30 @@ def main(job: str, argv: list[str] | None = None) -> int:
         p.add_argument("--no-balance", action="store_true", help="do not weight rare signs more")
         p.add_argument("--resume", help="continue a stopped run (finished rounds are kept)")
     elif job == "train":
-        p.add_argument("--category", required=True)
+        p.add_argument("--category", nargs="+", required=True, help="one or more categories, or all")
         p.add_argument("--from-run", help="use the settings of this test run")
+        p.add_argument("--no-canonical", action="store_true", help="do not mirror left-handed clips")
+        p.add_argument("--mirror-aug", action="store_true", help="mirror a share of the training clips")
+        p.add_argument("--mirror-share", type=float)
+        p.add_argument("--epochs", type=int)
+        p.add_argument("--batch", type=int)
+        p.add_argument("--aug", type=int)
+        p.add_argument("--seed", type=int)
     elif job == "export":
         p.add_argument("--category", nargs="+", required=True)
     elif job == "paper":
         p.add_argument("--category", required=True)
+        p.add_argument("--test1", help="run ID of the Test 1 run to use (default: chosen automatically)")
+        p.add_argument("--test2", help="run ID of the Test 2 run to use (default: chosen automatically)")
     elif job == "live":
         p.add_argument("--category", required=True)
         p.add_argument("--mode", choices=["free", "test"], default="free")
         p.add_argument("--tester", default="")
         p.add_argument("--tester-hand", choices=["right", "left"], default="right")
+        p.add_argument("--recognizer", choices=["trainer", "app"], default="trainer",
+                       help="the trainer's model, or the HUDYAT app's exported model files")
+        p.add_argument("--capture", choices=["fixed", "app"], default="fixed",
+                       help="app recognizer: the recommended sign window (fixed) or the app's 2-second clip (app)")
         p.add_argument("--hand", choices=["right", "left", "auto"], help="hand setting (default: Settings)")
         p.add_argument("--screenshot", help=argparse.SUPPRESS)     # hidden: save the screens for the docs
         p.add_argument("--target", default="")
@@ -106,25 +119,30 @@ def main(job: str, argv: list[str] | None = None) -> int:
                 def several(ctx):
                     out = []
                     for c in cats:
-                        for v in a.feature_version:
-                            out.append(experiments.run(ctx, a.test, c, {**opts, "feature_version": v}))
+                        out.append(experiments.run(ctx, a.test, c, opts))
                     return {"message": " ".join(x["message"] for x in out), "runs": [x["run_id"] for x in out]}
                 r = jobs.run_job("experiment", several)
         elif job == "train":
             from . import final
-            r = jobs.run_job("train", final.run, a.category, from_run=a.from_run)
+            opts = {"epochs": a.epochs, "batch_size": a.batch,
+                    "aug_factor": a.aug, "seed": a.seed, "mirror_share": a.mirror_share}
+            if a.no_canonical:
+                opts["canonical"] = False
+            if a.mirror_aug:
+                opts["mirror_aug"] = True
+            r = jobs.run_job("train", final.run_many, _categories(a.category), from_run=a.from_run, opts=opts)
         elif job == "paper":
             from . import paper
-            r = jobs.run_job("paper", paper.run, a.category)
+            r = jobs.run_job("paper", paper.run, a.category, test1=a.test1, test2=a.test2)
         elif job == "export":
-            from . import tfjs_export
-            r = jobs.run_job("export", tfjs_export.run, _categories(a.category, trained_only=True))
+            from . import app_export
+            r = jobs.run_job("export", app_export.run, _categories(a.category, trained_only=True))
         else:
             from . import live_window
             r = jobs.run_job("live", live_window.run, a.category, mode=a.mode, tester=a.tester,
                              tester_hand=a.tester_hand, target=a.target, trials=a.trials, hand=a.hand,
                              camera=a.camera, backend=a.backend, video=a.video, headless=a.headless,
-                             screenshot=a.screenshot)
+                             screenshot=a.screenshot, recognizer=a.recognizer, capture=a.capture)
     except PlainError as e:
         jobs.fail_before_start(job, e)
         print(f"\nERROR: {e.message}\n{e.hint}", file=sys.stderr)

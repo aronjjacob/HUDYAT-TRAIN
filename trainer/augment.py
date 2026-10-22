@@ -6,9 +6,8 @@ mirror is allowed (mirror_ok == 1, or the global mirror option of a run). No shi
 origin). A hand whose present flag is 0 stays all zeros.
 
 Works on 128-value frames and on the rich 136-value frames (docs/FEATURES.md). On rich frames the
-rotation also turns the raw wrist path (so v2's movement turns with the hand), the size scaling leaves it
-alone (v2 divides by the hand size anyway), and noise on a wrist is relative to that hand's size. The
-feature version is derived AFTER augmentation, so v1 and v2 see the same augmented copies.
+rotation also turns the raw wrist path, the size scaling leaves it alone, and noise on a wrist is relative to
+that hand's size. The model input is derived AFTER augmentation.
 """
 
 from __future__ import annotations

@@ -35,13 +35,14 @@ class LiveSession:
     target: str | None = None
     trials: int = 25
     hand: str = "auto"                     # right / left / auto
-    threshold: float = 0.70
+    threshold: float = 0.85
     paused: bool = False
     finished: bool = False
     attempts: list[Attempt] = field(default_factory=list)          # Test mode attempts of this run
     history: deque = field(default_factory=lambda: deque(maxlen=10))
     last: Attempt | None = None
     signing: bool = False
+    waiting_for_rest: bool = False         # after a 3-second window: lower the hands before the next sign
     window_fraction: float = 0.0           # share of the 3-second limit used by the current window
     attempted: set = field(default_factory=set)
 
@@ -101,7 +102,9 @@ class LiveSession:
         if self.paused or self.finished:
             return None
         test = self.mode == "test"
-        correct = (r["prediction"] == self.target and r["confidence"] >= self.threshold) if test else None
+        # the app model brings the app's own rule (score and margin); the trainer model uses the threshold
+        accepted = bool(r["sure"]) if r.get("gates") == "app" else r["confidence"] >= self.threshold
+        correct = (r["prediction"] == self.target and accepted) if test else None
         a = Attempt(self.target if test else None, r["prediction"], float(r["confidence"]), list(r["top3"]),
                     bool(r["sure"]), correct, float(r.get("response_ms") or 0.0), r.get("hand_used", "right"))
         self.last = a
@@ -124,6 +127,8 @@ class LiveSession:
             return "Paused: press Space to go on"
         if self.signing:
             return "Signing…"
+        if self.waiting_for_rest:
+            return "Lower your hands, then sign again"
         if self.last is not None:
             a = self.last
             if a.tone == "unsure":

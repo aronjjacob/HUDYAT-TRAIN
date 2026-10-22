@@ -6,3 +6,4 @@ __pycache__/
 tools/tfjs_check/node_modules/
 venv_backup/
 .claude/
+backups/

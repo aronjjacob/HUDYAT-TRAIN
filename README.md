@@ -1,7 +1,7 @@
 # HUDYAT Trainer
 
 Turns the FSL clips recorded with the data-collection tool (**HUDYAT - HAND TRACKER**) into sign
-models: landmarks → two honest tests → a final model → TensorFlow.js for the browser app → a live
+models: landmarks → two honest tests → a trained model → TensorFlow.js for the browser app → a live
 webcam test → figures and tables for the paper. One model per category.
 
 The data-collection folder is **only read**. Everything the trainer makes goes into this folder's
@@ -28,23 +28,24 @@ The app finds `Documents\HUDYAT - HAND TRACKER` by itself and uses its recording
 
 ---
 
-## 2. The six steps
+## 2. The pages
 
-The sidebar shows the dataset in use, the six steps and **⚙ Settings**. Each step shows
-**✓ done**, **○ ready** or **🔒 locked** (an earlier step is needed first), and "Next:" says what to
-do. Buttons that can't run yet are greyed out with the reason written under them. Each page has its
+The sidebar is a plain menu: the dataset in use, the six pages and **⚙ Settings**. Every page can be
+opened at any time; a page that needs something first (e.g. landmarks) says so in plain words. The
+usual order is Data → Preprocess → Test the model → Train model → Live test → Results for the paper.
+Buttons that can't run yet are greyed out with the reason written under them. Each page has its
 own **Category** picker; the choice is remembered when you move between pages.
 
-| Step | Page | What you do there |
+| | Page | What you do there |
 |---|---|---|
-| 1 | **Data** | See what was recorded: signers (with their signing hand), signs, kept clips, clips per sign × signer (S1–S7, "—" = not recorded yet) and plain warnings (missing signers, re-record marks, low hand detection, no `none` clips). **Look at a clip**: the video next to its landmark skeleton; **Reject** it with a reason (it is then left out of every test and model) or **Restore** it. **Change or add a dataset**: switch, or add a .zip / folder (see 2.1). |
-| 2 | **Preprocess** | **Extract landmarks**: MediaPipe on every new kept clip (in parallel). Shows hands per signer (left/right detected vs. the recorded signing hand), the trim summary and low-detection clips. *More*: re-extract everything. *Advanced*: detection threshold, trim margin, MediaPipe confidences. |
-| 3 | **Test the model** | **Test 1** (random split) and **Test 2** (leave-one-signer-out), see section 4. *Settings for this run*: features v1 / v2 / both, canonical hand, mirror augmentation, epochs, augmentation, batch, seed. Results: PASS/FAIL, per round, recall per sign, confusion matrix, training curves, the left-hand check, and **Compare runs**. A stopped run can be **Resumed** (finished rounds are kept). |
-| 4 | **Final model** | Choose the test run whose settings to use → **Train final model** (all signers, 15 % kept back only to know when to stop) → **Export to TF.js** (checked against the trained model). |
+| 1 | **Data** | See what was recorded: signers (with their signing hand), signs, kept clips, clips per sign × signer (S1–S7, "—" = not recorded yet) and plain warnings (missing signers, re-record marks, low hand detection). **Look at a clip**: the video next to its landmark skeleton; **Reject** it with a reason (it is then left out of every test and model) or **Restore** it. **Change or add a dataset**: switch, or add a .zip / folder (see 2.1). |
+| 2 | **Preprocess** | Choose the **dataset** and the **categories to extract** (all, or e.g. only `greetings`). **Extract landmarks**: MediaPipe on every new kept clip of those categories (in parallel). Shows clips per category (extracted / to extract), hands per signer (left/right detected vs. the recorded signing hand), the trim summary and low-detection clips. *More*: re-extract the chosen categories. *Advanced*: detection threshold, trim margin, MediaPipe confidences. |
+| 3 | **Test the model** | **Test 1** (random split) and **Test 2** (leave-one-signer-out), see section 4. *Settings for this run*: canonical hand, mirror augmentation, epochs, augmentation, batch, seed. Results: PASS/FAIL, per round, recall per sign, confusion matrix, training curves, the left-hand check, and **Compare runs**. A stopped run can be **Resumed** (finished rounds are kept). |
+| 4 | **Train model** | Pick a category, or **All categories** (one model per category, trained one after another), and press **Train**: every signer's extracted clips, 15 % kept back only to know when to stop. No test run is needed. *Training settings*: canonical hand, mirror augmentation, epochs, seed, batch, augmentation; or **use the settings of a test run**. Then **Export for the app** (the HUDYAT app's model files, checked against the trained model), or tick several models and export them together. Training also remakes that category's paper results. |
 | 5 | **Live test** | Opens a camera window in the recorder's style. **Free** mode shows the top 3 guesses; **Test** mode scores a tester on target signs and saves every attempt. Set the tester's signing hand and the Hand setting (Auto / same as the tester). |
 | 6 | **Results for the paper** | **Generate figures**: 300-dpi PNG + PDF figures, tables, captions and a results summary with run IDs, plus a ZIP of everything. Figures whose data is missing are listed as "Not made yet". |
 
-Only one long job (extract, test, final model, export, live test, figures) runs at a time. A job
+Only one long job (extract, test, training, export, live test, figures) runs at a time. A job
 keeps running if you refresh the page or close the tab; reopen the page to see its progress.
 **Stop** ends it (finished parts are kept). Errors appear in plain language with what to do; the
 *Full log* box under the message has the details for the developers.
@@ -63,7 +64,7 @@ signers, signs, clips, problems); nothing is copied until you press **Import**. 
   becomes a held-still 32-frame sample. Photos have no signer IDs, so **only Test 1** is possible.
 
 *More: combine datasets* on the Data page joins datasets into one model (e.g. A–Y photos + J and Z
-videos).
+videos). The combined model has only the chosen signs (no `none` class).
 
 ---
 
@@ -72,9 +73,12 @@ videos).
 - Only our signers **S1–S7**; the imported public `PUB` clips are ignored.
 - Only `status = kept`, not `expert_status = rejected` (if that column exists), not rejected on the
   Data page.
-- Hand detection inside the sign window **≥ 80 %** (Settings), except `none` clips.
+- Hand detection inside the sign window **≥ 80 %** (Settings).
 - `alphabet_static_test` is not trained here (it is the test set of the static A–Y photo model).
-- The `none` ("not a sign") class is only added to a model when there are usable `none` clips.
+- **There is no `none` class.** A model has exactly one output per sign of its category (N signs → N
+  outputs). If a dataset has a `none` category, it is ignored: not extracted, not trained, not shown.
+  "Not a sign" is handled in the live test instead: the 85 % confidence threshold and the sign window
+  (see 6.4).
 
 ---
 
@@ -92,7 +96,7 @@ across the rounds **and** every sign's recall ≥ 70 %. Results are mean ± SD (
 **No leakage:** augmentation and mirrored copies are made only from the training clips; validation
 and test clips are never augmented.
 
-**An honest caveat for the paper.** If settings are chosen by looking at Test 2 (e.g. v1 vs v2),
+**An honest caveat for the paper.** If settings are chosen by looking at Test 2 (e.g. mirror augmentation on or off),
 Test 2 has been used for tuning, and with 3 signers nobody is left over for an untouched check.
 Say so in the paper. When S4–S7 are recorded, their rounds are the cleaner number.
 
@@ -136,37 +140,49 @@ the handedness rule and the MediaPipe settings are imported from the recorder's 
 and a test checks they give identical results.
 
 Each sample stores 136 values per frame (the 128 of the recorder format + each hand's raw wrist
-and size), so both feature versions come from the same samples:
-
-- **v1, 128 values per frame:** the hand shapes (Left 63 + present flag, Right 63 + flag).
-- **v2, 137 values per frame:** v1 + 9 movement values (each wrist relative to where it started,
-  and the right wrist relative to the left), so the model also sees *where* the hands move.
-
-The exact definition and a JavaScript reference function for the browser app are in
-[`docs/FEATURES.md`](docs/FEATURES.md). The feature version is chosen per run on the Test page and
-saved with every run and export.
+and size). The model input is **128 values per frame** (Left 63 + present flag, Right 63 + flag),
+normalized exactly like the HUDYAT app does it (`hand-relative-v1`: per hand, relative to the wrist,
+divided by the 2D wrist → middle-finger MCP length), so a model trained here sees the same numbers
+in the app. There is one feature version (v1); the exact definition and a JavaScript reference are in
+[`docs/FEATURES.md`](docs/FEATURES.md).
 
 ### 6.2 Training
 
 Augmentation on the training set only, in memory, fixed seed: noise, scale ±10 %, rotation ±15°
-about the wrist (also rotating the v2 movement values), time warp, frame dropout; no shift; an absent
+about the wrist, time warp, frame dropout; no shift; an absent
 hand stays zero. Model: Conv1D 64 → BN → MaxPool → Dropout → Conv1D 128 → BN → Dropout → BiLSTM 128
-→ Dropout → BiLSTM 64 → Dropout → Dense 64 → softmax. Adam 1e-3, rare signs weighted more, early
+→ Dropout → BiLSTM 64 → Dropout → Dense 64 → softmax (the app's network, layer for layer; BN epsilon 0.0001). Adam 1e-3, rare signs weighted more, early
 stopping on validation loss (best weights restored), learning-rate reduction on plateau.
 
 ### 6.3 Export
 
-`work\models\<category>\tfjs\`: `model.json` + weights (TF.js layers format), `labels.json` (order of
-the outputs) and **`preprocess.json`** (feature version, hand rule, trim and MediaPipe values: how the
-browser app must build the input). `verify.json` records the check against the trained model.
+`work\exports\<category>-dabest-<dataset>-v1\`, the files the HUDYAT app loads
+(`server/model-assets/models/<category>/<version>/`): **`model.json`** (format `fsl-conv1d-bilstm-v1`:
+classes, preprocessing, where each weight is), **`weights.bin`**, **`parity.json`** (real test clips and
+the trained model's answers, for the app's model test), plus `preprocessing.json`, `catalog_entry.json`
+(the entry for the app's `catalog.json`), `verify.json` (this export's check) and a `README.txt` that
+says where each file goes. The app stores the hands at other indices than the trainer; the export
+reorders the model's first layer for that, so the app gets exactly the trained model's answers.
 
 ### 6.4 Live test
 
 The camera window finds each sign itself (README 6.6): it starts when a hand appears (with the 0.1 s
-before it) and ends when no hand has been seen for 0.2 s or after 3 s. The preview is mirrored like a
-selfie; MediaPipe runs on the unmirrored frames. Below 70 % confidence it shows "Not sure, try again".
-In Test mode an attempt is correct when the guess is the target with ≥ 70 % confidence. Response time
-= end of the sign window → prediction shown (target: under 1 second). Keys: **Space** pause / start,
+before it) and ends when no hand has been seen for 0.2 s or after 3 s. A prediction is only made for
+such a **completed** sign window, never while the hands are idle: nothing while no hand is in view,
+nothing for a detection blip (under 0.2 s of hands), and after a 3-second window the hands must go down
+before the next sign counts ("Lower your hands, then sign again"). The preview is mirrored like a
+selfie; MediaPipe runs on the unmirrored frames. Below **85 %** confidence (Settings → *Live test:
+minimum confidence*) it shows "Not sure, try again". In Test mode an attempt is correct only when the
+guess is the target **and** its confidence is at least that threshold. Response time
+= end of the sign window → prediction shown (target: under 1 second); every attempt also records the time from
+the hand appearing to the prediction.
+
+**Recognizer: HUDYAT app model.** After *Export for the app*, the live test can run the exported files
+themselves (the app's network, input layout and rule: at least 80 % sure and 15 points ahead of the second
+guess), with two captures: **Fixed** (the sign ends when the hands go down, no blending with a missing hand,
+left hands mirrored) and **As the app today** (a fixed 2-second clip). Run both with the same tester; the
+Live results show accuracy and both response times per setup. [`docs/APP_RECOGNITION.md`](docs/APP_RECOGNITION.md)
+is the write-up for the app team, with the Fixed capture in JavaScript (tested against the trainer). Keys: **Space** pause / start,
 **N** next sign, **H** hand, **M** mode, **Q** quit (the buttons on screen do the same).
 
 ---
@@ -179,10 +195,12 @@ work\
 ├── landmarks_index.csv                                  one row per sample (trim, detection rates, status)
 ├── validation.csv                                       Reject / Restore decisions (last one counts)
 ├── experiments\<random|loso>\<category>\<run_id>\       Test 1 / Test 2 runs
-├── models\<category>\                                   final model: model.keras, labels.json, config.json,
-│   └── tfjs\                                            history.csv; the TF.js export
+├── models\<category>\                                   trained model: model.keras, labels.json, config.json,
+│                                                        preprocess.json, history.csv
+├── exports\<category>-dabest-<dataset>-v1\              the export for the HUDYAT app
 ├── live_tests\<category>.csv                            every Test-mode attempt (with tester_hand)
-├── paper\                                               figures\, tables\, captions.md, results_summary.md, paper.zip
+├── paper\<category>\                                    figures\, tables\ (Table 6 / 7 and details), captions.md,
+│                                                        results_summary.md, paper.zip
 ├── imports\<name>\                                      uploaded datasets, each with its own work\
 ├── preview_cache\                                       browser-playable copies of clips (safe to delete)
 └── jobs\                                                logs and status of the background jobs
@@ -201,12 +219,14 @@ Every button runs one of these scripts (`venv\Scripts\activate` first):
 
 ```
 python extract.py [--all] [--category greetings ...]
-python experiment.py --test random|loso --category colors|all [--feature-version 1 2] [--no-canonical]
+python experiment.py --test random|loso --category colors|all [--no-canonical]
                      [--mirror-aug] [--epochs 150 --batch 32 --aug 5 --seed 42] [--resume RUN_ID]
-python train.py --category colors [--from-run RUN_ID]          final model
-python export_tfjs.py --category colors|all
+python train.py --category colors [greetings ...]|all [--from-run RUN_ID]   one model per category
+                 [--no-canonical] [--epochs 150 --batch 32 --aug 5 --seed 42]
+python export_model.py --category colors [greetings ...]|all              files for the HUDYAT app
 python live_test.py --category colors [--mode test --tester NAME --tester-hand left --hand auto --target red]
-python paper.py --category colors
+                    [--recognizer app --capture fixed|app]
+python paper.py --category colors [--test1 RUN_ID] [--test2 RUN_ID]
 ```
 
 ---
@@ -219,16 +239,17 @@ venv\Scripts\python -m pytest                   + end-to-end and UI tests (about
 ```
 
 - **Unit tests:** landmark format pinned to README section 6, parity with `hudyat_common.py`,
-  feature v2 (including the JavaScript reference run in Node), mirror / canonical / Auto, Test 1 and
+  the model input = the app's hand-relative-v1 (including the JavaScript reference run in Node), mirror / canonical / Auto, Test 1 and
   LOSO splits (no clip in two sets, held-out signer never trained on, resume), no leakage, metrics and
-  PASS/FAIL, figures, `preprocess.json`, upload scans, the job lock and the live sign window.
+  PASS/FAIL, figures, the paper tables, `preprocess.json`, the app export (loaded with the app's own
+  `buildModel` / `loadWeights` in real TF.js), upload scans, the job lock and the live sign window.
 - **End-to-end** (`tests/test_end_to_end.py`): a temporary dataset of real S1–S3 clips, with S3
-  marked left-handed and its videos mirrored, run through Preprocess → Test 1 → Test 2 (v1, v2) →
-  Final → Export (TF.js vs Keras) → live `--video` with Hand = Auto → Paper. Its numbers are only a
+  marked left-handed and its videos mirrored, run through Preprocess → Test 1 → Test 2 →
+  Train model → Export for the app (its loader vs Keras) → live `--video` with Hand = Auto → Paper. Its numbers are only a
   pipeline check.
 - **UI** (`tests/test_ui.py`, `tests/test_ui_upload.py`): starts the app headless and clicks through
-  every page with Playwright, including uploading a photo .zip (Scan → Import → Test 1 → Final →
-  Export). Screenshots: `docs/screenshots/v2/`.
+  every page with Playwright, including uploading a photo .zip (Scan → Import → Test 1 → Train
+  model → Export). Screenshots: `docs/screenshots/v2/`.
 
 ---
 

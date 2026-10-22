@@ -14,7 +14,7 @@ LABELS = ["red", "blue", "green"]
 
 def result(pred, conf=0.9, ms=120.0):
     top = [(pred, conf)] + [(x, (1 - conf) / 2) for x in LABELS if x != pred][:2]
-    return {"prediction": pred, "confidence": conf, "top3": top, "sure": conf >= 0.7, "hand_used": "right",
+    return {"prediction": pred, "confidence": conf, "top3": top, "sure": conf >= 0.85, "hand_used": "right",
             "response_ms": ms}
 
 
@@ -81,16 +81,41 @@ def test_result_colour_rule():
     assert f.record(result("blue")).tone == "ok" and f.record(result("blue", conf=0.4)).tone == "unsure"
 
 
+def test_threshold_is_85_percent_and_gates_correct():
+    from trainer import settings as cfg
+    assert cfg.DEFAULTS["confidence_threshold"] == 0.85
+    s = LiveSession(LABELS, mode="test", target="red", trials=5)
+    assert s.threshold == 0.85
+    a = s.record(result("red", conf=0.84))              # right sign, 84 %: not sure -> not correct
+    assert a.correct is False and a.tone == "unsure" and s.status_caption() == "Not sure, try again"
+    a = s.record(result("red", conf=0.85))              # right sign, at the threshold -> correct
+    assert a.correct is True and a.tone == "ok"
+    a = s.record(result("blue", conf=0.99))             # sure but the wrong sign -> not correct
+    assert a.correct is False and a.tone == "wrong"
+    assert s.correct == 1 and s.trial == 3
+
+
+def test_threshold_follows_settings():
+    s = LiveSession(LABELS, mode="test", target="red", threshold=0.6)
+    assert s.record(result("red", conf=0.65)).correct is True
+
+
+def test_caption_asks_to_lower_the_hands_after_a_3_second_window():
+    s = LiveSession(LABELS, mode="free")
+    s.waiting_for_rest = True
+    assert s.status_caption() == "Lower your hands, then sign again"
+
+
 # --- the classifier follows preprocess.json ------------------------------------------------------
 @pytest.fixture(scope="module")
 def model_dir(tmp_path_factory):
     from trainer.model import build_model
     d = tmp_path_factory.mktemp("model")
-    m = build_model(3, input_dim=137)
+    m = build_model(3)
     m.save(d / "model.keras")
     (d / "labels.json").write_text(json.dumps(LABELS))
     from trainer import recorder
-    pre = {"feature_version": 2, "features_per_frame": 137, **recorder.default_params(None),
+    pre = {"feature_version": 1, "features_per_frame": 128, **recorder.default_params(None),
            "handedness": {"canonical": True, "default_hand": "auto"}, "labels": LABELS, "model_run_id": "final-x"}
     (d / "preprocess.json").write_text(json.dumps(pre))
     return d
@@ -108,7 +133,7 @@ def window(mirrored=False):
 def test_classifier_mirrors_a_left_handed_window_back(model_dir):
     from trainer.live import Classifier
     c = Classifier(model_dir)
-    assert c.version == 2 and c.canonical and c.model_run_id == "final-x"
+    assert c.version == 1 and c.canonical and c.model_run_id == "final-x"
     right = c.classify(window(), "right")
     left_auto = c.classify(window(mirrored=True), "auto")
     left_set = c.classify(window(mirrored=True), "left")

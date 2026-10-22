@@ -2,8 +2,8 @@
 
 Our own recordings (signers S1-S3, greetings) are COPIED from the recorder folder (which is only read) and relabelled:
 S1 and S2 stay right-handed; S3 is marked LEFT-handed and its videos are MIRRORED (cv2.flip on every frame), so the
-dominant hand really is the left one. FSL-105 public clips stand in for the `none` class. A needs_rerecord take and a
-PUB row are added that must be ignored. Results from this data are only a pipeline check, never real results.
+dominant hand really is the left one. FSL-105 public clips stand in for `none` clips, which the trainer ignores. A
+needs_rerecord take and a PUB row are added that must be ignored too. Results from this data are only a pipeline check, never real results.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ CATEGORY = "greetings"
 SIGNS = ["good_morning", "hello", "thank_you"]
 SIGNERS = ["S1", "S2", "S3"]
 LEFT = "S3"                                                          # marked left-handed: videos mirrored
-NONE_LIKE = [("word_concepts", "yes"), ("word_concepts", "no")]      # FSL-105 stand-ins for the none class
+NONE_LIKE = [("word_concepts", "yes"), ("word_concepts", "no")]      # FSL-105 stand-ins for none clips (ignored)
 PER_SIGNER = 4                                                       # takes per sign and signer
 
 META_FIELDS = ["timestamp", "signer", "signing_hand", "category", "sign_id", "sign_label", "hands_required",

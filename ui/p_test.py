@@ -16,51 +16,39 @@ from .common import banner, esc, history_chart, job_button, job_monitor, note, p
 
 ALL = "__all__"
 INFO = {
-    "random": {"title": "Test 1: Random split (70 / 15 / 15)",
-               "question": "Did the model learn the signs correctly?",
-               "purpose": "Checks that the model, the data and the training work, and that it can tell all signs "
-                          "apart.",
-               "limitation": "The test clips come from the same people it trained on, so this does not show how "
-                             "HUDYAT works for new people."},
-    "loso": {"title": "Test 2: Leave-one-signer-out",
-             "question": "Will it work for someone it has never seen?",
-             "purpose": "Estimates how well it works for real users (the Deaf and Hard-of-Hearing learners), whose "
-                        "hands, speed and style differ from ours. This is HUDYAT's real goal, so it is the headline "
-                        "result.",
-             "limitation": "One round per signer: each signer is tested once by a model that never saw them. With "
-                           "few signers the spread between rounds is large."},
+    "random": {"title": "Test 1: Random split",
+               "question": "Did it learn the signs?",
+               "detail": "70% train · 15% check · 15% test, from the same people."},
+    "loso": {"title": "Test 2: New signer",
+             "question": "Does it work for someone new?",
+             "detail": "Each signer is tested by a model that never saw them. The main result."},
 }
-FEATURES = {"1": "v1: hand shapes (128 values per frame)", "2": "v2: hand shapes + movement (137 values)",
-            "both": "Both (two runs, to compare)"}
 
 
 def render(snap: state.Snapshot) -> None:
-    page_header("Step 3", "Test the model",
-                "Trains the model and tests it in two ways. Test 2 is the honest number for new users; Test 1 "
-                "checks that the model learned the signs at all.")
+    page_header(None, "Test the model", "Train and check how well the model recognises the signs.")
     if not snap.ok:
         data_source.missing(snap)
         return
     if not snap.n_rich:
-        banner("info", "No landmarks yet.", "Extract them on step 2 (Preprocess). This step unlocks afterwards.")
+        banner("info", "No landmarks yet.", "Extract them on the Preprocess page.")
         return
     cats = snap.model_cats
     opts = [ALL] + cats if len(cats) > 1 else cats
-    cat = state.pick_category(opts, "test", fmt=lambda c: "All categories (one after another)" if c == ALL else c)
+    cat = state.pick_category(opts, "test", fmt=lambda c: "All categories" if c == ALL else c)
     args = settings_box(snap)
     c1, c2 = st.columns(2, gap="medium")
     cat_args = ["--category", *(["all"] if cat == ALL else [cat])]
     for col, test in ((c1, "random"), (c2, "loso")):
         with col.container(border=True):
             i = INFO[test]
-            st.html(f'<div style="font-weight:600;font-size:15.5px;margin-bottom:4px">{i["title"]}</div>'
-                    f'<div class="note" style="font-size:13.5px;color:#1A1A1A"><b>Question:</b> {i["question"]}</div>'
-                    f'<div class="note"><b>Purpose:</b> {i["purpose"]}</div>'
-                    f'<div class="note"><b>Limitation:</b> {i["limitation"]}</div>')
+            st.html(f'<div style="font-weight:600;font-size:15.5px;margin-bottom:2px">{i["title"]}</div>'
+                    f'<div class="note" style="font-size:13.5px;color:#1A1A1A">{i["question"]}</div>'
+                    f'<div class="note">{i["detail"]}</div>')
             reason = None
             if test == "loso":
                 if snap.photos:
-                    reason = "Photos have no signer IDs, so leave-one-signer-out is impossible. Use Test 1."
+                    reason = "Photos have no signers. Use Test 1."
                 elif len(snap.signers) < 2:
                     reason = "Needs clips of at least two signers."
             label = "Run Test 1" if test == "random" else "Run Test 2"
@@ -71,9 +59,8 @@ def render(snap: state.Snapshot) -> None:
     stopped = [r for r in runs if r["state"] == "stopped"]
     if stopped and not jobs.busy(snap.paths):
         r = stopped[0]
-        banner("warning", f"{E.SHORT[r['test']]} on {r['category']} (v{r['feature_version']}) stopped after "
-                          f"{r['rounds_done']} of {r['n_rounds']} rounds.",
-               "Resume it: finished rounds are kept and skipped.")
+        banner("warning", f"{E.SHORT[r['test']]} on {r['category']} stopped after "
+                          f"{r['rounds_done']} of {r['n_rounds']} rounds.", "Resume keeps the finished rounds.")
         job_button("experiment", "Resume", ["--resume", r["run_id"]], None, key="ts_resume", kind="secondary")
     shown = [r for r in runs if r["rounds_done"]]
     if not shown:
@@ -92,32 +79,27 @@ def render(snap: state.Snapshot) -> None:
     compare(shown)
 
 
-def settings_box(snap: state.Snapshot) -> list[str]:
-    with st.expander("Settings for this run"):
+def settings_box(snap: state.Snapshot, key: str = "ts", title: str = "Settings for this run") -> list[str]:
+    """Training settings as command-line arguments (shared by Test the model and Train model)."""
+    with st.expander(title):
         c1, c2 = st.columns(2)
-        fv = c1.radio("Features", list(FEATURES), format_func=FEATURES.get, key="ts_fv",
-                      help="v2 adds where each hand moves. Run both to compare them in Compare runs below.")
-        canonical = c2.checkbox("Canonical dominant hand", value=True, key="ts_canon",
-                                help="Left-handed clips are mirrored into the right-handed form before training and "
-                                     "testing, so the model only learns right-dominant signing. In use, the hand is "
-                                     "set (or detected with Auto) and left-handed signing is mirrored the same way.")
-        mirror = c2.checkbox("Mirror augmentation", value=False, key="ts_mirror",
-                             help="Also train on mirrored copies of the training clips.")
+        canonical = c2.checkbox("Left-hand support (mirror)", value=True, key=f"{key}_canon",
+                                help="Left-handed signing is mirrored to right-handed. Keep on.")
+        mirror = c2.checkbox("Mirror augmentation", value=False, key=f"{key}_mirror",
+                             help="Also train on mirrored copies. Off until the FSL experts confirm.")
         share = 0.5
         if mirror:
-            share = c2.slider("Share of training clips mirrored", 0.1, 1.0, 0.5, 0.1, key="ts_share")
-            banner("warning", "FSL experts must confirm that mirrored signs are still correct signs.",
-                   "Signs the experts mark mirror_ok = 0 later will be excluded from mirroring.")
+            share = c2.slider("Share of training clips mirrored", 0.1, 1.0, 0.5, 0.1, key=f"{key}_share")
+            note("Only signs marked mirror_ok by the FSL experts are mirrored.")
         c1, c2, c3, c4 = st.columns(4)
-        epochs = c1.number_input("Epochs (maximum)", 1, 1000, E.TRAIN_DEFAULTS["epochs"], key="ts_epochs",
-                                 help="Training stops early when the validation loss stops improving.")
-        seed = c2.number_input("Seed", 0, 10 ** 6, E.TRAIN_DEFAULTS["seed"], key="ts_seed",
-                               help="The same seed gives the same split and the same result.")
-        batch = c3.number_input("Batch", 4, 512, E.TRAIN_DEFAULTS["batch_size"], key="ts_batch")
-        aug = c4.number_input("Augmented copies", 0, 20, E.TRAIN_DEFAULTS["aug_factor"], key="ts_aug",
-                              help="Extra changed copies of every training clip (noise, size, rotation, speed). "
-                                   "Never of validation or test clips.")
-    args = ["--feature-version", *(["1", "2"] if fv == "both" else [fv]), "--epochs", str(int(epochs)),
+        epochs = c1.number_input("Max epochs", 1, 1000, E.TRAIN_DEFAULTS["epochs"], key=f"{key}_epochs",
+                                 help="Stops early when it stops improving.")
+        seed = c2.number_input("Seed", 0, 10 ** 6, E.TRAIN_DEFAULTS["seed"], key=f"{key}_seed",
+                               help="Same seed = same result.")
+        batch = c3.number_input("Batch", 4, 512, E.TRAIN_DEFAULTS["batch_size"], key=f"{key}_batch")
+        aug = c4.number_input("Extra copies", 0, 20, E.TRAIN_DEFAULTS["aug_factor"], key=f"{key}_aug",
+                              help="Slightly changed copies of each training clip.")
+    args = ["--epochs", str(int(epochs)),
             "--seed", str(int(seed)), "--batch", str(int(batch)), "--aug", str(int(aug))]
     if not canonical:
         args.append("--no-canonical")
@@ -166,18 +148,14 @@ def show_run(snap: state.Snapshot, r: dict) -> None:
         note("No round has finished yet.")
         return
     st.html(f'<div style="font-weight:600;font-size:16px;margin-top:4px">{i["title"]} · {esc(r["category"])}</div>'
-            f'<div class="note">{i["question"]} · feature v{r["feature_version"]} · canonical hand '
-            f'{"on" if r["canonical"] else "off"} · mirror augmentation {"on" if r["mirror_aug"] else "off"} · '
-            f'seed {r["seed"]}</div>')
+            f'<div class="note">features v{r["feature_version"]} · left-hand support '
+            f'{"on" if r["canonical"] else "off"} · seed {r["seed"]}</div>')
     if not res["complete"]:
-        banner("warning", f"Unfinished: {len(res['rounds'])} of {len(conf['rounds'])} rounds.",
-               "The numbers below are from the finished rounds only. Resume the run to finish it.")
+        banner("warning", f"Unfinished: {len(res['rounds'])} of {len(conf['rounds'])} rounds.")
     s = res["summary"]
     ok = res["pass"]
-    word = "mean of the rounds" if r["test"] == "loso" else "test set"
     st.html(f'<div class="verdict {"ok" if ok else "err"}">{"PASS" if ok else "FAIL"}</div>'
-            f'<div class="note">Targets: accuracy and macro precision / recall / F1 ≥ {PASS_METRIC:.0%} ({word}), '
-            f'every sign\'s recall ≥ {PASS_PER_SIGN:.0%}.</div>')
+            f'<div class="note">Pass = {PASS_METRIC:.0%} overall and {PASS_PER_SIGN:.0%} for every sign.</div>')
     for why in res["reasons"]:
         banner("error", why)
 
@@ -188,18 +166,13 @@ def show_run(snap: state.Snapshot, r: dict) -> None:
     cards = [("Accuracy", ms("accuracy"), "ok" if s["accuracy"]["mean"] >= PASS_METRIC else "err"),
              ("Macro precision", ms("macro_precision"), ""), ("Macro recall", ms("macro_recall"), ""),
              ("Macro F1", ms("macro_f1"), ""),
-             ("Simulated left-handed (Auto)", pct(h["mirrored"]["auto"]["accuracy"]["mean"]), "")]
+             ("Left-handed (simulated)", pct(h["mirrored"]["auto"]["accuracy"]["mean"]), "")]
     if r["test"] == "loso":
         t1 = [x for x in snap.runs if x["test"] == "random" and x["category"] == r["category"] and x["complete"]
               and x["feature_version"] == r["feature_version"]]
         if t1:
             cards.append(("Test 1 (same people)", pct(t1[0]["accuracy_mean"]), ""))
     stats(cards)
-    if r["test"] == "random":
-        note(f"<b>Limitation:</b> {i['limitation']}")
-    else:
-        note("Accuracy is mean ± SD across the rounds (one round per held-out signer). This is the number to report "
-             "for new users.")
 
     figs = d / "figures"
     if r["test"] == "loso":
@@ -214,12 +187,11 @@ def show_run(snap: state.Snapshot, r: dict) -> None:
               total_row=True)
         if (figs / "round_accuracy.png").exists():
             st.image(str(figs / "round_accuracy.png"), width=420)
-    st.html('<div class="sec" style="margin-top:12px">Recall per sign <small>bars = all rounds together; dots = each '
-            'round; dashed line = 70 % target</small></div>')
+    st.html('<div class="sec" style="margin-top:12px">Per sign</div>')
     if (figs / "per_sign_recall.png").exists():
         st.image(str(figs / "per_sign_recall.png"), width=820)
-    st.html('<div class="sec" style="margin-top:12px">Confusion matrix <small>rows = the sign shown, columns = the '
-            'model\'s guess</small></div>')
+    st.html('<div class="sec" style="margin-top:12px">Confusion matrix <small>row = shown, column = guessed'
+            '</small></div>')
     c1, c2 = st.columns([2, 1])
     which = ["summed"] + ([x["name"] for x in res["rounds"]] if len(res["rounds"]) > 1 else [])
     w = c1.selectbox("Rounds", which, key="ts_cm_round",
@@ -228,8 +200,7 @@ def show_run(snap: state.Snapshot, r: dict) -> None:
     name = f"confusion_{w}" + ("_normalized" if kind != "counts" else "")
     if (figs / f"{name}.png").exists():
         st.image(str(figs / f"{name}.png"), width=min(620, 260 + 30 * len(res["labels"])))
-    st.html('<div class="sec" style="margin-top:12px">Training curves <small>training vs validation per epoch'
-            + ('; thin lines = each round, band = mean ± SD' if len(res["rounds"]) > 1 else '') + '</small></div>')
+    st.html('<div class="sec" style="margin-top:12px">Training curves</div>')
     if (figs / "curves.png").exists():
         st.image(str(figs / "curves.png"), width=820)
     handedness(res, figs)
@@ -240,45 +211,33 @@ def show_run(snap: state.Snapshot, r: dict) -> None:
                            "Training clips": len(rd["train"]), "Validation clips": len(rd["val"]),
                            "Test clips": len(rd["test"])})
         table(pd.DataFrame(counts), numeric=["Training clips", "Validation clips", "Test clips"])
-        if r["test"] == "random":
-            note("Split per sign over all signers' clips with a fixed seed. Takes of the same sign by the same signer "
-                 "can land in different sets.")
-        else:
-            note("Validation (for early stopping only) is a stratified 15 % of the training signers' clips; the test "
-                 "signer is never in training or validation.")
         o = conf["opts"]
-        note(f"Run {esc(conf['run_id'])} · {esc(conf['created'].replace('T', ' '))} · epochs ≤ {o['epochs']}, batch "
-             f"{o['batch_size']}, {o['aug_factor']} augmented copies, seed {o['seed']} · {res['ms_per_sample']:.1f} ms "
-             f"per sample on this CPU<br>Folder: {esc(d)}")
+        note(f"Run {esc(conf['run_id'])} · max {o['epochs']} epochs · batch {o['batch_size']} · "
+             f"{o['aug_factor']} extra copies · {res['ms_per_sample']:.1f} ms per sign<br>{esc(d)}")
         if conf.get("missing_signs"):
-            note("Signs without clips (left out): " + ", ".join(conf["missing_signs"]))
+            note("Signs without clips: " + ", ".join(conf["missing_signs"]))
 
 
 def handedness(res: dict, figs: Path) -> None:
-    st.html('<div class="sec" style="margin-top:12px">Left-hand check <small>the test clips as recorded and mirrored '
-            '(a simulated left-handed signer), without and with the canonical mirror</small></div>')
+    st.html('<div class="sec" style="margin-top:12px">Left-hand check <small>mirrored clips = a pretend '
+            'left-handed signer</small></div>')
     h = res["handedness"]
 
     def ms(a, b):
         m, sd = h[a][b]["accuracy"]["mean"], h[a][b]["accuracy"]["sd"]
         return pct(m) + (f" ± {sd * 100:.1f}" if sd is not None else "")
-    table(pd.DataFrame([{"Test clips": "As recorded", "Without canonical mirror": ms("recorded", "none"),
-                         "With canonical mirror (Auto)": ms("recorded", "auto")},
-                        {"Test clips": "Mirrored (simulated left-handed)",
-                         "Without canonical mirror": ms("mirrored", "none"),
-                         "With canonical mirror (Auto)": ms("mirrored", "auto")}]),
-          numeric=["Without canonical mirror", "With canonical mirror (Auto)"])
-    ac = h["auto_correct"]
-    note(f"Auto picked the signing hand correctly for {pct(ac['recorded'])} of the clips as recorded and "
-         f"{pct(ac['mirrored'])} of the mirrored clips. With a perfect hand setting, mirrored + canonical equals "
-         "as recorded by construction, so the number that matters is mirrored + Auto. Mirrored clips only "
-         "simulate left-handed signers; real left-handed testers are still needed.")
+    table(pd.DataFrame([{"Clips": "Right-handed", "No fix": ms("recorded", "none"),
+                         "With mirror (Auto)": ms("recorded", "auto")},
+                        {"Clips": "Left-handed (mirrored)", "No fix": ms("mirrored", "none"),
+                         "With mirror (Auto)": ms("mirrored", "auto")}]),
+          numeric=["No fix", "With mirror (Auto)"])
+    note(f"Auto found the signing hand in {pct(h['auto_correct']['recorded'])} of clips.")
     if (figs / "handedness.png").exists():
         st.image(str(figs / "handedness.png"), width=520)
 
 
 def compare(runs: list[dict]) -> None:
-    section("Compare runs", "which settings work best; nothing is chosen automatically")
+    section("Compare runs")
     rows = []
     for r in runs:
         acc = (pct(r["accuracy_mean"]) + (f" ± {r['accuracy_sd'] * 100:.1f}" if r["accuracy_sd"] is not None else "")
@@ -286,14 +245,10 @@ def compare(runs: list[dict]) -> None:
         f1 = (pct(r["macro_f1_mean"]) + (f" ± {r['macro_f1_sd'] * 100:.1f}" if r["macro_f1_sd"] is not None else "")
               if r["macro_f1_mean"] is not None else "—")
         rows.append({"Test": E.SHORT[r["test"]], "Category": r["category"], "Features": f"v{r['feature_version']}",
-                     "Canonical hand": "on" if r["canonical"] else "off", "Mirror aug.": "on" if r["mirror_aug"] else "off",
-                     "Epochs": r["epochs"], "Seed": r["seed"], "Rounds": f"{r['rounds_done']}/{r['n_rounds']}",
-                     "Accuracy": acc, "Macro F1": f1, "Mirrored + Auto": pct(r["mirrored_auto_mean"]),
+                     "Left-hand": "on" if r["canonical"] else "off", "Seed": r["seed"],
+                     "Accuracy": acc, "Macro F1": f1, "Left-handed": pct(r["mirrored_auto_mean"]),
                      "Result": ("PASS" if r["pass"] else "FAIL") if r["complete"] else r["state"],
                      "Run": r["created"].replace("T", " ")[:16]})
     classes = {(i, "Result"): "ok" if x["Result"] == "PASS" else "err" if x["Result"] == "FAIL" else "warn"
                for i, x in enumerate(rows)}
-    table(pd.DataFrame(rows), numeric=["Epochs", "Seed", "Accuracy", "Macro F1", "Mirrored + Auto"], classes=classes)
-    note("Compare like with like: the same test, category and seed. Choosing settings by their Test 2 result uses "
-         "Test 2 for tuning; with few signers there is nobody left over for an untouched check, so say so in the "
-         "paper.")
+    table(pd.DataFrame(rows), numeric=["Seed", "Accuracy", "Macro F1", "Left-handed"], classes=classes)

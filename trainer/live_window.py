@@ -1,8 +1,9 @@
 """Step 5: the Live test window, in the style of the data collector's recording screen (trainer/live_ui.py).
 
 The camera fills the window as a mirrored selfie view; MediaPipe runs on the unmirrored frame (README 6.1). Sign
-windows per README 6.6 (trainer/live.py). The model is used exactly as its preprocess.json says (feature version,
-canonical hand with the Hand setting Right / Left / Auto). A recorded video goes through the same code path with
+windows per README 6.6 (trainer/live.py). Recognizer "trainer": the model is used exactly as its preprocess.json says
+(canonical hand with the Hand setting Right / Left / Auto). Recognizer "app": the HUDYAT app's exported model files,
+with the recommended capture ("fixed") or the app's capture today ("app"), see trainer/live.py. A recorded video goes through the same code path with
 the hidden --video option (automated tests), and --screenshot DIR saves the Free, Test and summary screens.
 
 Keys: Space start / pause, N next sign, H hand, M mode, Q / Esc quit. Every key also has a button.
@@ -20,7 +21,7 @@ from . import live_ui as ui
 from . import recorder
 from . import settings as cfg
 from .landmarks import create_landmarker, detect
-from .live import Classifier, LiveSegmenter, save_attempt
+from .live import CAPTURES, AppClassifier, AppClipSegmenter, Classifier, LiveSegmenter, save_attempt
 from .live_session import LiveSession
 
 WINDOW = "HUDYAT Trainer - Live test"
@@ -65,7 +66,10 @@ def draw_screen(frame, hands: list, sess: LiveSession, info: dict) -> tuple[np.n
     hand = ui.pill(f"Hand: {HAND_TEXT.get(sess.hand, sess.hand)}", 16, "medium", height=40)
     x = _with_badge(canvas, hit, hand, x, y, "hand", "H") + 14
     seen = info.get("hands_seen", False)
-    ui.pill("Hands", 15, "medium", dot=ui.SUCCESS if seen else ui.MUTED, height=40).draw(canvas, x, y)
+    hp = ui.pill("Hands", 15, "medium", dot=ui.SUCCESS if seen else ui.MUTED, height=40)
+    hp.draw(canvas, x, y)
+    if info.get("engine"):
+        ui.pill(info["engine"], 14, "medium", height=40).draw(canvas, x + hp.width + 14, y)
 
     # --- Test mode: target, trial progress, running accuracy ----------------------------------------
     if test and sess.target:
@@ -207,19 +211,32 @@ KEYS = {ord(" "): "pause", ord("n"): "next", ord("N"): "next", ord("h"): "hand",
 def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: str = "right", target: str = "",
         trials: int = 25, hand: str | None = None, camera: int | None = None, backend: str | None = None,
         video: str | None = None, headless: bool = False, threshold: float | None = None,
-        screenshot: str | None = None) -> dict:
+        screenshot: str | None = None, recognizer: str = "trainer", capture: str = "fixed") -> dict:
     import cv2
     s = cfg.load_settings()
     paths = cfg.Paths(s)
     mdir = paths.model_dir(category)
-    if not (mdir / "model.keras").exists():
-        raise ds.PlainError(f"No final model for '{category}'.", "Train it first on page 4 (Final model).")
-    thr = float(threshold if threshold is not None else s.get("confidence_threshold", 0.70))
+    if recognizer == "app":
+        from .app_export import export_name
+        edir = paths.exports / export_name(paths, category, 1)
+        if not (edir / "model.json").exists():
+            raise ds.PlainError(f"No app export of '{category}' yet.",
+                                "Export it on the Train model page (Export for the app), then start the live test.")
+    elif not (mdir / "model.keras").exists():
+        raise ds.PlainError(f"No final model for '{category}'.", "Train it first on the Train model page.")
+    thr = float(threshold if threshold is not None else s.get("confidence_threshold", 0.85))
     rec = recorder.recorder_camera_settings()
     camera = int(camera if camera is not None else (s.get("camera") if s.get("camera") is not None else rec["camera"]))
     backend = backend or s.get("backend") or rec.get("backend", "msmf")
     ctx.progress(0.0, "Loading the model...")
-    clf = Classifier(mdir, thr)
+    if recognizer == "app":
+        clf = AppClassifier(edir, capture)
+        thr = clf.threshold
+        engine = f"App model {clf.version[:8]} · {'fixed capture' if capture == 'fixed' else 'app capture (2 s)'}"
+    else:
+        clf = Classifier(mdir, thr)
+        capture = "fixed"
+        engine = "Trainer model"
     if mode == "test" and target and target not in clf.labels:
         raise ds.PlainError(f"'{target}' is not a sign of the {category} model.", "Pick a sign from the list.")
     sess = LiveSession(clf.labels, mode=mode, target=target or None, trials=int(trials),
@@ -233,7 +250,8 @@ def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: s
         shots.mkdir(parents=True, exist_ok=True)
     taken: set[str] = set()
     landmarker = create_landmarker(params=clf.params)
-    seg = LiveSegmenter(fps)
+    seg = AppClipSegmenter(fps) if capture == "app" else LiveSegmenter(fps)
+    t_hand: float | None = None                               # when the current window's first hand was seen
     from .features import frame_vector_rich
     clicked: list[str] = []
     if not headless:
@@ -252,8 +270,8 @@ def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: s
                     clicked.append(key)
         cv2.setMouseCallback(WINDOW, on_mouse)
     ctx.progress(0.0, "Live test window is open")
-    ctx.log(f"Live test: {category}, mode {mode}, hand {sess.hand}, model {clf.model_run_id} (feature "
-            f"v{clf.version}, canonical {'on' if clf.canonical else 'off'}), source "
+    ctx.log(f"Live test: {category}, mode {mode}, hand {sess.hand}, {engine} ({CAPTURES[capture]}), model "
+            f"{clf.model_run_id} (canonical {'on' if clf.canonical else 'off'}), source "
             f"{'video ' + video if from_file else f'camera {camera} ({backend})'}")
     t_start = time.perf_counter()
     frame_i, last_ts = 0, -1
@@ -306,27 +324,38 @@ def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: s
             hands = detect(landmarker, frame, ts)                      # UNMIRRORED frame
             h, w = frame.shape[:2]
             vec, _ = frame_vector_rich(hands, w, h)
+            was_signing = seg.signing
             win = seg.push(vec, len(hands))
+            if not was_signing and (seg.signing or win is not None):          # a window started with this frame
+                t_hand = now
             if win is None and from_file and n_total and frame_i >= n_total:
                 win = seg.flush()
             sess.signing = seg.signing
+            sess.waiting_for_rest = seg.waiting_for_rest
             sess.window_fraction = (len(seg.active) / seg.n_max) if seg.active else 0.0
             attempt = None
             if win is not None and not sess.paused and not sess.finished:
                 t_end = time.perf_counter()                            # end of the sign window
                 r = clf.classify(win, sess.hand)
                 r["response_ms"] = (time.perf_counter() - t_end) * 1000  # end of window -> prediction ready
+                # hand in view -> prediction ready (the app team's "time to recognize"); not for a video file,
+                # which runs faster than real time
+                r["time_from_hand_ms"] = None if from_file or t_hand is None else (time.perf_counter() - t_hand) * 1000
+                t_hand = None
                 attempt = sess.record(r)
                 ctx.log(f"attempt: {r['prediction']} {r['confidence']:.0%} "
                         f"({', '.join(f'{lab} {p:.0%}' for lab, p in r['top3'])}), hand {r['hand_used']}, "
-                        f"{r['n_frames']} frames, {win.reason}, {r['response_ms']:.0f} ms")
+                        f"{r['n_frames']} frames, {win.reason}, {r['response_ms']:.0f} ms after the sign window"
+                        + (f", {r['time_from_hand_ms']:.0f} ms after the hand appeared" if r.get("time_from_hand_ms")
+                           else ""))
                 if attempt is not None and attempt.correct is not None:
                     save_attempt(paths, category, tester, tester_hand, attempt.target, attempt.prediction,
                                  attempt.confidence, attempt.correct, attempt.response_ms, clf.model_run_id,
-                                 clf.version)
+                                 1, recognizer, capture, r.get("margin"), r.get("time_from_hand_ms"))
                     ctx.progress(sess.trial / max(1, sess.trials),
                                  f"Trial {sess.trial} / {sess.trials}: {sess.correct} correct")
-            canvas, hitmap = draw_screen(frame, hands, sess, {"category": category, "hands_seen": bool(hands)})
+            canvas, hitmap = draw_screen(frame, hands, sess, {"category": category, "hands_seen": bool(hands),
+                                                              "engine": engine})
             if attempt is not None:
                 snap("summary" if sess.finished else sess.mode)
             if not headless:

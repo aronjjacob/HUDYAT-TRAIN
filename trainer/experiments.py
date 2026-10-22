@@ -49,7 +49,7 @@ IMPORT_SIGNER = "IMP"          # photo datasets (no signer IDs)
 
 @dataclass
 class Fitted:
-    predict: Callable[[np.ndarray], np.ndarray]     # derived samples (N, 32, 128|137) -> probabilities
+    predict: Callable[[np.ndarray], np.ndarray]     # derived samples (N, 32, 128) -> probabilities
     history: dict                                    # loss, accuracy, val_loss, val_accuracy per epoch
     model: object = None                             # the Keras model (None for the test stand-in)
 
@@ -58,12 +58,13 @@ class Fitted:
 # Clips of a category
 # ----------------------------------------------------------------------------
 def clip_table(category: str, settings: dict | None = None) -> tuple[pd.DataFrame, list[str]]:
-    """Usable clips of `category` (+ none): file, label, signer, hand, group, source_file; and the labels."""
+    """Usable clips of `category`: file, label, signer, hand, group, source_file; and the labels (the category's signs
+    that have clips, nothing else: no none class)."""
     s = settings or cfg.load_settings()
     data_dir = cfg.data_dir(s)
     problems = cfg.check_data_dir(data_dir)
     if problems:
-        raise ds.PlainError(problems[0], "Choose the dataset on page 1 (Data).")
+        raise ds.PlainError(problems[0], "Choose the dataset on the Data page.")
     paths = cfg.Paths(s)
     signs = ds.load_signs(data_dir)
     cat_signs = [x.sign_id for x in signs if x.category == category]
@@ -71,20 +72,20 @@ def clip_table(category: str, settings: dict | None = None) -> tuple[pd.DataFram
         raise ds.PlainError(f"Unknown category: {category}.", "Pick a category from the list.")
     usable = ds.usable_samples(paths, data_dir, s)
     if usable.empty:
-        raise ds.PlainError("No landmarks extracted yet.", "Run page 2 (Preprocess) first.")
+        raise ds.PlainError("No landmarks extracted yet.", "Run the Preprocess page first.")
     u = usable[usable["excluded_reason"] == ""]
-    rows = u[((u["category"] == category) & u["sign_id"].isin(cat_signs)) | (u["category"] == cfg.NONE_CATEGORY)]
+    rows = u[(u["category"] == category) & u["sign_id"].isin(cat_signs)]
     if rows.empty:
-        raise ds.PlainError(f"No usable clips of {category} yet.", "Extract them on page 2 (Preprocess).")
+        raise ds.PlainError(f"No usable clips of {category} yet.", "Extract them on the Preprocess page.")
     old = rows[rows["format"].fillna("") != ds.SAMPLE_FORMAT]
     if not old.empty:
         raise ds.PlainError(f"{len(old)} sample(s) of {category} were made before the new format (v2).",
-                            "Open page 2 (Preprocess) and press 'Extract landmarks' once; they are extracted again.")
+                            "Open the Preprocess page and press 'Extract landmarks' once; they are extracted again.")
     hands = ds.clip_hands(data_dir)
     from .upload import group_key
     out = pd.DataFrame({
         "file": rows["file"].values,
-        "label": np.where(rows["category"] == cfg.NONE_CATEGORY, cfg.NONE_SIGN, rows["sign_id"]),
+        "label": rows["sign_id"].values,
         "signer": rows["signer"].values,
         "hand": [hands.get(f, "right") for f in rows["source_file"]],
         "source_file": rows["source_file"].values,
@@ -93,7 +94,7 @@ def clip_table(category: str, settings: dict | None = None) -> tuple[pd.DataFram
                     for f, lab, g, src in zip(out["file"], out["label"], out["signer"], out["source_file"])]
     out = out.sort_values("file").reset_index(drop=True)
     present = set(out["label"])
-    labels = S.labels_for([x for x in cat_signs if x in present], out)
+    labels = [x for x in cat_signs if x in present]
     return out, labels
 
 
@@ -132,7 +133,7 @@ def load_rich(work: Path, items: list[dict], labels: list[str]) -> tuple[np.ndar
         a = np.load(Path(work) / it["file"])
         if a.shape != (32, F.RICH_DIM):
             raise ds.PlainError(f"{it['file']} has the old format {a.shape}.",
-                                "Open page 2 (Preprocess) and press 'Extract landmarks'.")
+                                "Open the Preprocess page and press 'Extract landmarks'.")
         X[i] = a
         y[i] = index[it["label"]]
     return X, y
@@ -155,7 +156,7 @@ def preprocess_of(paths: cfg.Paths, files: list[str], data_dir: Path | None = No
     ids = {recorder.params_id(recorder.parse_params_id(str(col.get(f, "") or ""), data_dir)) for f in files}
     if len(ids) > 1:
         raise ds.PlainError(f"These samples were made with different preprocessing settings ({', '.join(sorted(ids))}).",
-                            "On page 2 (Preprocess) use 'More' > 'Re-extract all', then run the test again.")
+                            "On the Preprocess page use 'More' > 'Re-extract all', then run the test again.")
     return recorder.parse_params_id(next(iter(ids)) if ids else "", data_dir)
 
 

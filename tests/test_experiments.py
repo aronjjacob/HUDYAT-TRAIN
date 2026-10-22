@@ -35,6 +35,7 @@ def right_handed_sample(label_id: int) -> np.ndarray:
     x = np.zeros((32, F.RICH_DIM), np.float32)
     x[:, 64 + 3 * 1 + 1] = label_id
     x[:, 64 + 3 * 1] = 0.2
+    x[:, 64 + 3 * 9] = 1.0                     # landmark 9 at (1, 0): its 2D length is 1, so the app's scaling keeps y
     x[:, 127] = 1
     x[:, F.R_WRIST] = np.stack([np.linspace(0.5, 0.7, 32), np.full(32, 0.5), np.zeros(32)], 1)
     x[:, F.R_SCALE] = 0.1
@@ -102,10 +103,39 @@ class FakeFit:
         return Fitted(predict, hist, None)
 
 
+def add_old_none_samples(data):
+    """A work folder from before: none clips in metadata and extracted none samples in the index."""
+    meta = pd.read_csv(data / "dataset" / "metadata.csv", dtype=str)
+    paths = cfg.Paths()
+    index = ds.read_index(paths).to_dict("records")
+    rows = []
+    for g in ("S1", "S2", "S3"):
+        for t in range(4):
+            src = f"dataset/raw/none/none/{g}/none_{g}_{t:02d}.mp4"
+            rel = f"landmarks/none/none/{g}/none_{g}_{t:02d}.npy"
+            rows.append({"signer": g, "signing_hand": "right", "category": "none", "sign_id": "none", "take": t,
+                         "file_path": src, "status": "kept"})
+            (paths.work / rel).parent.mkdir(parents=True, exist_ok=True)
+            np.save(paths.work / rel, right_handed_sample(0))
+            index.append({"file": rel, "category": "none", "sign_id": "none", "signer": g, "take": t, "status": "ok",
+                          "hand_detect_rate": 1.0, "source_file": src, "format": ds.SAMPLE_FORMAT})
+    pd.concat([meta, pd.DataFrame(rows)]).to_csv(data / "dataset" / "metadata.csv", index=False)
+    ds.write_index(paths, index)
+
+
 # --- clips --------------------------------------------------------------------------------------
+def test_clip_table_ignores_none_clips(env):
+    add_old_none_samples(env)
+    clips, labels = E.clip_table("cat")
+    assert labels == list(SIGNS) and "none" not in set(clips["label"])
+    assert not clips["file"].str.contains("/none/").any()
+    with pytest.raises(ds.PlainError):
+        E.clip_table("none")                                          # none is not a category with a model
+
+
 def test_clip_table_hands_and_labels(env):
     clips, labels = E.clip_table("cat")
-    assert labels == list(SIGNS)                                      # no none clips -> no none class
+    assert labels == list(SIGNS)                                      # only the signs: no none class
     assert set(clips["signer"]) == {"S1", "S2", "S3"}                 # PUB never
     assert set(clips[clips["signer"] == "S3"]["hand"]) == {"left"}
     assert set(clips[clips["signer"] != "S3"]["hand"]) == {"right"}
@@ -186,10 +216,10 @@ def test_loso_resume_skips_finished_rounds(env):
 
 # --- Test 1 -------------------------------------------------------------------------------------
 def test_random_split_run_saves_config_and_results(env):
-    res = E.run(Ctx(), "random", "cat", {"seed": 5, "feature_version": 2}, fit=FakeFit())
+    res = E.run(Ctx(), "random", "cat", {"seed": 5}, fit=FakeFit())
     d = E.run_dir(cfg.Paths(), "random", "cat", res["run_id"])
     conf = json.loads((d / "config.json").read_text())
-    assert conf["opts"]["seed"] == 5 and conf["opts"]["feature_version"] == 2
+    assert conf["opts"]["seed"] == 5 and conf["opts"]["feature_version"] == 1
     assert conf["labels"] == list(SIGNS) and conf["signers"] == ["S1", "S2", "S3"]
     r = conf["rounds"][0]
     files = [it["file"] for p in ("train", "val", "test") for it in r[p]]
@@ -204,22 +234,11 @@ def test_random_split_run_saves_config_and_results(env):
         assert (d / "figures" / f"{name}.png").stat().st_size > 1000
 
 
-def test_v2_runs_predict_on_137_values(env):
-    seen = []
-    fit = FakeFit()
-
-    def wrapped(*a, **k):
-        f = fit(*a, **k)
-        return Fitted(lambda X: (seen.append(np.asarray(X).shape[-1]), f.predict(X))[1], f.history, None)
-    E.run(Ctx(), "random", "cat", {"seed": 5, "feature_version": 2}, fit=wrapped)
-    assert set(seen) == {137}
-
-
 def test_list_runs_for_compare(env):
-    E.run(Ctx(), "loso", "cat", {"seed": 3, "feature_version": 1}, fit=FakeFit())
-    E.run(Ctx(), "loso", "cat", {"seed": 3, "feature_version": 2}, fit=FakeFit())
+    E.run(Ctx(), "loso", "cat", {"seed": 3}, fit=FakeFit())
+    E.run(Ctx(), "loso", "cat", {"seed": 4}, fit=FakeFit())
     runs = E.list_runs(cfg.Paths(), category="cat")
-    assert sorted(r["feature_version"] for r in runs) == [1, 2]
+    assert sorted(r["seed"] for r in runs) == [3, 4] and {r["feature_version"] for r in runs} == {1}
     assert all(r["state"] == "done" and r["accuracy_mean"] == pytest.approx(1.0) for r in runs)
     assert {r["test"] for r in runs} == {"loso"}
 
@@ -237,10 +256,9 @@ def test_real_keras_tiny_run_and_final_model(env):
     """The real training function end to end on the tiny dataset (2 epochs): files, shapes, a loadable model."""
     import keras
     from trainer import final
-    res = E.run(Ctx(), "random", "cat", {"seed": 2, "epochs": 2, "aug_factor": 1, "batch_size": 8,
-                                        "feature_version": 2})
+    res = E.run(Ctx(), "random", "cat", {"seed": 2, "epochs": 2, "aug_factor": 1, "batch_size": 8})
     out = E.load_results(E.run_dir(cfg.Paths(), "random", "cat", res["run_id"]))
     assert out["complete"] and len(out["histories"]["all"]["loss"]) == 2
     final.run(Ctx(), "cat", from_run=res["run_id"])
     m = keras.models.load_model(cfg.Paths().model_dir("cat") / "model.keras")
-    assert m.input_shape == (None, 32, 137) and m.output_shape == (None, len(SIGNS))
+    assert m.input_shape == (None, 32, 128) and m.output_shape == (None, len(SIGNS))

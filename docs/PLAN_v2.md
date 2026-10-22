@@ -8,7 +8,7 @@ Checked against the data on 2026-10-16 (`HUDYAT - HAND TRACKER\dataset\metadata.
 |---|---|
 | Kept clips | S1 420, S2 420, S3 420 (greetings 150, numbers 150, colors 90, alphabet_dynamic J/Z 30 per signer). S4–S7: none yet. |
 | Handedness | All 1,260 kept clips have `signing_hand = right` (`signers.csv` column `hand`: S1–S7 all `right`). |
-| `none` clips | **0.** (`signs.csv` still lists a `none` category, see finding 1.) |
+| `none` clips | **0.** (`signs.csv` still lists a `none` category; it is ignored, see finding 1 and decision 5.) |
 | `PUB` (FSL-105) | 1,218 rows, all ignored. |
 | `mirror_ok` | 0 for all 111 signs. |
 | `expert_status` column | not present. |
@@ -61,9 +61,11 @@ every step, 75 tests (unit, end-to-end on real clips, Playwright click-through).
 ## 2. Findings from reading the code
 
 1. **Empty `none` class.** `split.labels_for` adds `none` whenever `signs.csv` has a `none` row, so
-   every model gets an output class with 0 training clips. v2: add `none` only when there are usable
-   `none` clips. Until then, Data shows the "No `none` clips" warning and the model has no "not a
-   sign" output.
+   every model gets an output class with 0 training clips. v2 (decision 5): **the `none` class is
+   removed.** A model outputs exactly the N signs of its category. A `none` category in a dataset is
+   ignored everywhere (labels, splits, extraction, training, evaluation, figures, Data warnings).
+   "Not a sign" is handled by the live window: an 85 % confidence threshold and predictions only for
+   completed sign windows (§7).
 2. **The old split cannot work with 3 signers.** S5/S6/S7 don't exist yet, so Train and Evaluate are
    blocked. Tests 1 and 2 replace it.
 3. **README §6.1: "Left-handed signers are never flipped."** I propose keeping that rule for stored
@@ -101,7 +103,7 @@ Sidebar: **HUDYAT Trainer** · dataset switcher · 6 steps with ✓ / ready / lo
 | Evaluate page, "tuning is finished" tick box, `reports/summary.csv` | Replaced by Test 1 and Test 2 results and Compare runs. |
 | Separate Train step | Training happens inside each test round and in Final model. |
 | Sidebar "Working on" category picker | Hidden state that changed every page ("Category: X · chosen at the top of the sidebar"). Each page gets one category picker instead, remembered across pages in the session. |
-| `none` class without clips | Finding 1. |
+| `none` class (and the combine "add none from" picker, the "No `none` clips" warning) | Finding 1, decision 5: models have only the signs. |
 | SENYAS value typed into Settings | Becomes an editable constant with its source, used on the paper page. |
 | CLI `split.py`, `evaluate.py` | Replaced by `experiment.py --test random|loso`. `train.py` trains the final model. `extract.py`, `export_tfjs.py` and `live_test.py` stay. `paper.py` is new. |
 
@@ -236,6 +238,13 @@ bottom-right result card (top 3, green / amber / red, response time in ms); a st
 summary screen. Space / N / H / M / Q plus clickable buttons. `--video` still works and gains
 `--hand auto|right|left` and `--screenshot DIR` (hidden) for tests.
 
+**When a prediction is made (decision 5).** Only for a completed sign window: hands appear, then
+disappear (0.2 s without a hand) or 3 s pass. Never while the hands are idle: no window without hands,
+a window with under 0.2 s of hands is dropped as a detection blip, and after a 3-second window the
+hands must go down before the next window can start (caption "Lower your hands, then sign again").
+Below the confidence threshold (default **85 %**, Settings) the card says "Not sure, try again". In
+Test mode an attempt is correct only if prediction == target **and** confidence ≥ threshold.
+
 Live CSV columns: `time, tester, tester_hand, target, prediction, confidence, correct, response_time_ms,
 model_run_id, feature_version`. Old files keep their rows; missing columns are read as blank.
 
@@ -306,3 +315,7 @@ so `main` keeps the working v1 until v2 is done. Pushing to GitHub happens only 
 2. Sidebar "Working on" picker: **removed**; one remembered picker per page.
 3. Mirror augmentation: **off** by default until the FSL experts confirm.
 4. Work happens on a **`v2` branch**; merged into `main` at the end.
+5. **No `none` class** (2026-10-16; the dataset has no `none` clips). Models output only the
+   category's N signs; a `none` category in a dataset is ignored. Live test threshold raised to
+   **85 %** (configurable in Settings); predictions only for completed sign windows; a Test-mode
+   attempt is correct only when prediction == target and confidence ≥ threshold.

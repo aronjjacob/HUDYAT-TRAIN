@@ -16,8 +16,6 @@ import re
 import numpy as np
 import pandas as pd
 
-from . import settings as cfg
-
 PARTS = ("train", "val", "test")
 FRACTIONS = (0.70, 0.15, 0.15)
 LOSO_VAL = 0.15
@@ -115,12 +113,6 @@ def train_val_split(clips: pd.DataFrame, seed: int, val_fraction: float = LOSO_V
         train += parts["train"]
         val += parts["val"]
     return {"train": sorted(train, key=lambda it: it["file"]), "val": sorted(val, key=lambda it: it["file"])}
-
-
-def labels_for(signs: list[str], clips: pd.DataFrame) -> list[str]:
-    """The category's signs, + none only when there are none clips (a class without clips can't be learned)."""
-    has_none = not clips.empty and bool((clips["label"] == cfg.NONE_SIGN).any())
-    return list(signs) + ([cfg.NONE_SIGN] if has_none else [])
 
 
 def mean_sd(values) -> tuple[float | None, float | None]:

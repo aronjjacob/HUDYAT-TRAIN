@@ -18,7 +18,7 @@ PAGES = ["data", "preprocess", "test", "final", "live", "paper", "settings"]
 @pytest.fixture
 def app(env, tmp_path):
     E.run(Ctx(), "random", "cat", {"seed": 1}, fit=FakeFit())
-    E.run(Ctx(), "loso", "cat", {"seed": 1, "feature_version": 2}, fit=FakeFit())
+    E.run(Ctx(), "loso", "cat", {"seed": 1}, fit=FakeFit())
     final.run(Ctx(), "cat", from_run=E.list_runs(cfg.Paths())[0]["run_id"], fit=FakeFit())
     from trainer import paper
     paper.generate(Ctx(), "cat")

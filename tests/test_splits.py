@@ -7,14 +7,12 @@ import pytest
 from trainer import splits as S
 
 
-def clips(signers=("S1", "S2", "S3"), signs=("a", "b", "c", "d"), takes=15, none=0):
+def clips(signers=("S1", "S2", "S3"), signs=("a", "b", "c", "d"), takes=15):
     rows = []
     for g in signers:
         for s in signs:
             for t in range(takes):
                 rows.append({"file": f"landmarks/cat/{s}/{g}/{s}_{g}_{t:02d}.npy", "label": s, "signer": g})
-        for t in range(none):
-            rows.append({"file": f"landmarks/none/none/{g}/none_{g}_{t:02d}.npy", "label": "none", "signer": g})
     return pd.DataFrame(rows)
 
 
@@ -85,12 +83,6 @@ def test_loso_is_seeded():
 def test_loso_needs_two_signers():
     with pytest.raises(S.SplitError):
         S.loso_rounds(clips(signers=("S1",)), seed=1)
-
-
-# --- labels (the none fix) -------------------------------------------------------------------
-def test_labels_add_none_only_when_there_are_none_clips():
-    assert S.labels_for(["a", "b"], clips(none=0)) == ["a", "b"]
-    assert S.labels_for(["a", "b"], clips(none=3)) == ["a", "b", "none"]
 
 
 # --- mean +- SD --------------------------------------------------------------------------------

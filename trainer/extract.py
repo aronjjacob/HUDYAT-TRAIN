@@ -50,8 +50,7 @@ def _worker(job: dict) -> dict:
         row.update(fps=f"{r.fps:.3f}", n_frames=r.n_frames, trim_start=r.trim_start, trim_end=r.trim_end,
                    frames_kept=r.frames_kept, hand_detect_rate=f"{r.hand_detect_rate:.3f}",
                    both_hands_rate=f"{r.both_hands_rate:.3f}", width=r.width, height=r.height,
-                   status=ds.STATUS_OK if (row["category"] == cfg.NONE_CATEGORY
-                                           or r.hand_detect_rate >= job["thr"]) else ds.STATUS_LOW)
+                   status=ds.STATUS_OK if r.hand_detect_rate >= job["thr"] else ds.STATUS_LOW)
         row["_dups"] = r.duplicate_frames
         row["preprocess"] = job["params_id"]
         row["format"] = ds.SAMPLE_FORMAT
@@ -123,8 +122,11 @@ def run(ctx, reextract_all: bool = False, workers: int | None = None, categories
     paths = cfg.Paths(s)
     signs = ds.load_signs(data_dir)
     known = ds.extract_categories(signs, include_static=True)
-    if categories and cfg.NONE_CATEGORY in categories and cfg.NONE_CATEGORY not in known:
-        categories = [c for c in categories if c != cfg.NONE_CATEGORY]      # this dataset has no none class
+    if categories:
+        categories = [c for c in categories if c != cfg.NONE_CATEGORY]          # none clips are never extracted
+        if not categories:
+            raise ds.PlainError("'none' is not a sign category: the models only learn signs.",
+                                "Pick a sign category, or all.")
     unknown = [c for c in (categories or []) if c not in known]
     if unknown:
         raise ds.PlainError(f"Unknown category: {', '.join(unknown)}.", "Pick a category from the list.")

@@ -1,4 +1,6 @@
-"""The category model (input 32 x 128 for feature v1, 32 x 137 for v2)."""
+"""The category model (input 32 x 128). It is the network the HUDYAT app builds (client/src/features/
+fsl-recognition/category-core.js), layer for layer, including batch normalization's epsilon of 0.0001, so the
+exported weights give the same answers there."""
 
 from __future__ import annotations
 
@@ -15,11 +17,11 @@ def build_model(n_classes: int, lr: float = 1e-3, input_dim: int = FRAME_DIM):
     model = keras.Sequential(name="hudyat_category_model", layers=[
         keras.Input(shape=(N_FRAMES, int(input_dim)), name="landmarks"),
         layers.Conv1D(64, 3, padding="same", activation="relu", name="conv1d"),
-        layers.BatchNormalization(name="batch_normalization"),
+        layers.BatchNormalization(epsilon=1e-4, name="batch_normalization"),
         layers.MaxPooling1D(2, name="max_pooling1d"),
         layers.Dropout(0.3, name="dropout"),
         layers.Conv1D(128, 3, padding="same", activation="relu", name="conv1d_1"),
-        layers.BatchNormalization(name="batch_normalization_1"),
+        layers.BatchNormalization(epsilon=1e-4, name="batch_normalization_1"),
         layers.Dropout(0.3, name="dropout_1"),
         layers.Bidirectional(layers.LSTM(128, return_sequences=True, name="lstm"), name="bidirectional"),
         layers.Dropout(0.3, name="dropout_2"),

@@ -14,6 +14,7 @@ from trainer import settings as cfg
 
 CSS_FILE = cfg.PROJECT_DIR / "static" / "app.css"
 ACCENT, GREY = "#1F4E99", "#8A8A8A"
+LOG_LINES = 15                       # a log shows only its last lines
 
 
 def inject_css() -> None:
@@ -126,8 +127,8 @@ def job_monitor(job: str, while_running: Callable[[], None] | None = None,
                 st.rerun()
             if while_running:
                 while_running()
-            with st.expander("Log (live)", expanded=False):
-                st.code(jobs.read_log(paths, job, tail_lines=40) or "...", language=None)
+            with st.expander("Log", expanded=False):
+                st.code(jobs.read_log(paths, job, tail_lines=LOG_LINES) or "...", language=None)
             return
         stt = jobs.read_status(paths, job)
         if not stt or stt.get("state") == "running":
@@ -137,10 +138,10 @@ def job_monitor(job: str, while_running: Callable[[], None] | None = None,
             banner("success", stt.get("message") or "Finished.", f"Finished {when}.")
         else:
             banner("error", stt.get("message") or "Failed.", stt.get("hint") or "")
-        log = jobs.read_log(paths, job)
+        log = jobs.read_log(paths, job, tail_lines=LOG_LINES)
         if log:
-            with st.expander("Full log", expanded=False):
-                st.code(log[-60000:], language=None)
+            with st.expander("Log", expanded=False):
+                st.code(log, language=None)
         if after:
             after()
 

@@ -56,7 +56,8 @@ def test_videos_per_signer_builds_metadata_and_signs(s):
     assert [(x.category, x.sign_id) for x in ds.load_signs(r.root)] == [("colors", "blue"), ("colors", "red"),
                                                                           ("none", "none")]
     assert any("PUB" in n for n in r.notes)
-    assert len(ds.kept_rows(r.root)) == 12
+    assert len(ds.kept_rows(r.root)) == 8                                     # the none clips are ignored
+    assert ds.model_categories(ds.load_signs(r.root)) == ["colors"]
 
 
 def test_class_folders_of_photos(s, tmp_path):
@@ -93,7 +94,6 @@ def test_class_folders_of_photos(s, tmp_path):
     clips = pd.DataFrame({"file": [ds.npy_rel_path(x) for _, x in kept.iterrows()], "label": kept["sign_id"].values,
                           "signer": kept["signer"].values,
                           "group": [f"{lab}|{group_key(Path(f).stem)}" for lab, f in zip(kept["sign_id"], kept["file_path"])]})
-    assert splits.labels_for(["a", "b", "c"], clips) == ["a", "b", "c"]
     sp = splits.random_split(clips, seed=42)
     assert sum(len(sp[p]) for p in splits.PARTS) == len(clips) == 120
     where = {it["group"]: p for p in splits.PARTS for it in sp[p]}

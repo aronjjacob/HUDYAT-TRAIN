@@ -1,4 +1,4 @@
-"""Feature versions (docs/FEATURES.md): the rich 136-value frame, v1 / v2, mirror, canonical hand, Auto."""
+"""Features (docs/FEATURES.md): the rich 136-value frame, the app's model input, mirror, canonical hand, Auto."""
 
 import json
 import shutil
@@ -57,47 +57,46 @@ def test_rich_frame_wrist_and_scale():
     assert not rich[F.L_WRIST].any() and rich[F.L_SCALE] == 0          # absent Left hand stays zero
 
 
-# --- v1 / v2 --------------------------------------------------------------------------------
-def test_v1_is_the_first_128_values():
-    r = rich_window()
-    np.testing.assert_array_equal(F.derive(r, 1), r[:, :128])
-    assert F.feature_dim(1) == 128 and F.feature_dim(2) == 137
+# --- model input: the app's hand-relative-v1 ------------------------------------------------
+def app_normalize_frame(hands, W, H):
+    """Port of the HUDYAT app's normalizeFrame (client/src/features/fsl-recognition/normalize.ts), in the
+    trainer's slots: per hand, pixels minus the wrist divided by the 2D wrist -> landmark 9 length."""
+    out = np.zeros(128)
+    for h in hands:
+        off, flag = (0, 63) if h.label == "Left" else (64, 127)
+        p = h.landmarks.astype(np.float64) * [W, H, W]
+        palm = np.hypot(*(p[9, :2] - p[0, :2]))
+        if palm < 1e-6:
+            continue
+        out[off:off + 63] = ((p - p[0]) / palm).ravel()
+        out[flag] = 1
+    return out
 
 
-def test_v2_values_by_hand():
-    r = rich_window(move_left=0.01, move_right=-0.02)
-    v2 = F.derive(r, 2)
-    assert v2.shape == (32, 137) and v2.dtype == np.float32
-    np.testing.assert_array_equal(v2[:, :128], r[:, :128])
-    for wr, sc, off in ((F.L_WRIST, F.L_SCALE, F.V2_LEFT), (F.R_WRIST, F.R_SCALE, F.V2_RIGHT)):
-        s = np.median(r[:, sc])
-        np.testing.assert_allclose(v2[:, off], (r[:, wr] - r[0, wr]) / s, rtol=1e-5, atol=1e-6)
-        np.testing.assert_allclose(v2[0, off], 0.0)
-    s_both = (np.median(r[:, F.L_SCALE]) + np.median(r[:, F.R_SCALE])) / 2
-    np.testing.assert_allclose(v2[:, F.V2_BOTH], (r[:, F.R_WRIST] - r[:, F.L_WRIST]) / s_both, rtol=1e-5, atol=1e-6)
-    a = 1280 / 720                                    # left wrist moved 0.01 * a per frame in aspect-corrected x
-    np.testing.assert_allclose(v2[31, F.V2_LEFT][0], 31 * 0.01 * a / np.median(r[:, F.L_SCALE]), rtol=1e-4)
+@pytest.mark.parametrize("W,H", [(1280, 720), (640, 480)])
+def test_model_input_is_the_apps_hand_relative_v1(W, H):
+    hs = [hand("Left", 1), hand("Right", 2)]
+    rich, _ = F.frame_vector_rich(hs, W, H)
+    np.testing.assert_allclose(F.derive(rich[None], 1)[0], app_normalize_frame(hs, W, H), atol=1e-5)
+    assert F.feature_dim(1) == 128 and F.VERSIONS == (1,)
+    with pytest.raises(ValueError):
+        F.derive(rich[None], 2)
 
 
-def test_v2_starts_at_first_present_frame_and_absent_stays_zero():
-    r = rich_window(right=False, move_left=0.01)
-    r[:5, :64] = 0.0                               # Left absent in the first 5 frames
-    r[:5, F.L_WRIST] = 0.0
-    r[:5, F.L_SCALE] = 0.0
-    v2 = F.derive(r, 2)
-    assert not v2[:5, F.V2_LEFT].any()
-    np.testing.assert_allclose(v2[5, F.V2_LEFT], 0.0)
-    assert v2[6, F.V2_LEFT][0] > 0
-    assert not v2[:, F.V2_RIGHT].any() and not v2[:, F.V2_BOTH].any()   # one hand: no both-hands vector
-
-
-def test_v2_no_hands_is_all_zero_extras():
-    r = np.zeros((32, F.RICH_DIM), np.float32)
-    assert not F.derive(r, 2).any()
+def test_model_input_shapes_and_absent_hands():
+    r = rich_window(right=False)
+    x = F.derive(r, 1)
+    assert x.shape == (32, 128) and x.dtype == np.float32
+    assert not x[:, 64:128].any()                                  # absent Right stays zero, flag 0
+    assert (x[:, 63] == 1).all()
+    assert F.derive(np.stack([r, r])).shape == (2, 32, 128)
+    flat = r.copy()
+    flat[:, 27:29] = 0.0                                            # landmark 9 on top of the wrist (in 2D)
+    assert not F.derive(flat, 1)[:, :64].any()                      # the app drops such a hand, so do we
 
 
 # --- mirror ---------------------------------------------------------------------------------
-@pytest.mark.parametrize("version", [None, 1, 2])
+@pytest.mark.parametrize("version", [None, 1])
 def test_mirror_twice_is_identity(version):
     r = rich_window(move_left=0.01, move_right=0.02)
     x = r if version is None else F.derive(r, version)
@@ -118,21 +117,14 @@ def test_mirror_flips_x_and_swaps_hands():
     assert not m[:, F.L_WRIST].any() and not m[:, F.L_SCALE].any()
 
 
-def test_mirror_commutes_with_v2():
+def test_mirror_commutes_with_the_model_input():
     r = rich_window(move_left=0.01, move_right=-0.015)
-    np.testing.assert_allclose(F.derive(F.mirror(r), 2), F.mirror(F.derive(r, 2)), atol=1e-5)
-
-
-def test_mirror_both_hands_vector_rule():
-    v2 = F.derive(rich_window(move_left=0.01), 2)
-    m = F.mirror(v2)
-    d, md = v2[:, F.V2_BOTH], m[:, F.V2_BOTH]
-    np.testing.assert_allclose(md, d * [1, -1, -1], atol=1e-6)   # new R-L = (x, -y, -z) of the old one
+    np.testing.assert_allclose(F.derive(F.mirror(r), 1), F.mirror(F.derive(r, 1)), atol=1e-5)
 
 
 def test_mirror_keeps_absent_hand_zero():
     r = rich_window(left=False)
-    for x in (r, F.derive(r, 1), F.derive(r, 2)):
+    for x in (r, F.derive(r, 1)):
         m = F.mirror(x)
         assert not m[:, 64:128].any()
 
@@ -211,7 +203,8 @@ const fs = require('fs');
 const inp = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const out = {cases: inp.cases.map(c => {
   const s = resampleRich(c, 32);
-  return {resampled: s, v2: toV2(s), mirrored: mirrorFeatures(toV2(s)), mirroredRich: mirrorFeatures(s), hand: autoHand(s)};
+  return {resampled: s, input: modelInput(s), mirrored: mirrorFeatures(modelInput(s)), mirroredRich: mirrorFeatures(s),
+          hand: autoHand(s)};
 }), frames: inp.hands.map(h => frameVectorRich(h, 1280, 720))};
 fs.writeFileSync(process.argv[3], JSON.stringify(out));
 """
@@ -222,8 +215,8 @@ fs.writeFileSync(process.argv[3], JSON.stringify(out));
     for c, o in zip(cases, out["cases"]):
         s = L.resample(c)
         np.testing.assert_allclose(np.array(o["resampled"]), s, atol=1e-5)
-        np.testing.assert_allclose(np.array(o["v2"]), F.derive(s, 2), atol=1e-5)
-        np.testing.assert_allclose(np.array(o["mirrored"]), F.mirror(F.derive(s, 2)), atol=1e-5)
+        np.testing.assert_allclose(np.array(o["input"]), F.derive(s, 1), atol=1e-5)
+        np.testing.assert_allclose(np.array(o["mirrored"]), F.mirror(F.derive(s, 1)), atol=1e-5)
         np.testing.assert_allclose(np.array(o["mirroredRich"]), F.mirror(s), atol=1e-5)
         assert o["hand"] == F.auto_hand(s)
     hs = [L.Hand(h["label"], h["score"], np.array(h["landmarks"], np.float32)) for h in hands[0]]

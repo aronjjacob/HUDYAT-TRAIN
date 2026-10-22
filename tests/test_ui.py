@@ -149,19 +149,23 @@ def test_pages_open_before_anything_ran(page, app):
     page.locator('[data-testid="stExpandSidebarButton"]').click()
     page.wait_for_timeout(1000)
     assert page.locator('[data-testid="stSidebar"]').get_attribute("aria-expanded") == "true"
+    side = page.locator('[data-testid="stSidebar"]').inner_text()
+    assert "Next:" not in side and "locked" not in side and "1. Data" not in side   # a plain menu, no order
+    assert "Train model" in side
     open_page(page, app, "test")
-    assert page.get_by_text("No landmarks yet.").count() == 1                      # locked before Preprocess
+    assert page.get_by_text("No landmarks yet.").count() == 1                      # says what it needs; still opens
     open_page(page, app, "")
     assert page.get_by_text("1 left-handed", exact=False).count() >= 1
 
 
 def test_preprocess(page, app):
     open_page(page, app, "preprocess")
-    click(page, r"Extract landmarks \(\d+ clips\)")
+    assert page.get_by_text("Categories", exact=True).count() == 1
+    click(page, r"^Extract \(\d+ new clips?\)")
     msg = wait_job(page, app, "preprocess")
     assert "Extracted" in msg
     open_page(page, app, "preprocess")
-    assert page.get_by_role("button", name=re.compile(r"Extract landmarks \(0 clips\)")).is_disabled()
+    assert page.get_by_role("button", name=re.compile(r"^Extract \(0 new clips\)")).is_disabled()
     assert page.get_by_text("Hands per signer").count() == 1
     shoot(page, "2_preprocess")
 
@@ -184,10 +188,8 @@ def test_test_page_runs_both_tests(page, app):
     open_page(page, app, "test")
     page.get_by_text("Settings for this run").click()
     settle(page, 600)
-    page.get_by_text("Both (two runs, to compare)").click()
-    settle(page, 600)
-    set_number(page, "Epochs (maximum)", 6)
-    set_number(page, "Augmented copies", 1)
+    set_number(page, "Max epochs", 6)
+    set_number(page, "Extra copies", 1)
     set_number(page, "Batch", 16)
     click(page, "^Run Test 2$")
     page.wait_for_selector(".sb-job", timeout=20000)
@@ -203,12 +205,22 @@ def test_test_page_runs_both_tests(page, app):
     shoot(page, "3_test")
 
 
+def train_quickly(pg):
+    pg.get_by_text("Training settings").click()
+    settle(pg, 600)
+    set_number(pg, "Max epochs", 6)
+    set_number(pg, "Extra copies", 1)
+    set_number(pg, "Batch", 16)
+
+
 def test_final_model_and_export(page, app):
     open_page(page, app, "final")
-    click(page, "^Train final model$")
-    wait_job(page, app, "final model")
+    assert page.get_by_text("Use the settings of a test run").count() == 1
+    train_quickly(page)
+    click(page, "^Train model$")
+    wait_job(page, app, "train model")
     open_page(page, app, "final")
-    click(page, "^Export to TF.js$")
+    click(page, "^Export for the app$")
     wait_job(page, app, "export")
     open_page(page, app, "final")
     assert page.get_by_text("Exported and checked", exact=False).count() == 1

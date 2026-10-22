@@ -62,13 +62,13 @@ def categories(signs: list[Sign]) -> list[str]:
 
 
 def model_categories(signs: list[Sign]) -> list[str]:
-    """Categories that get a model: all except none (added to each) and the static test."""
+    """Categories that get a model: all except none (ignored) and the static test."""
     return [c for c in categories(signs) if c != cfg.NONE_CATEGORY and c not in cfg.EXCLUDED_CATEGORIES]
 
 
 def extract_categories(signs: list[Sign], include_static: bool = False) -> list[str]:
-    """Categories whose clips are extracted: every model category + none (+ the static test set if asked)."""
-    out = model_categories(signs) + ([cfg.NONE_CATEGORY] if cfg.NONE_CATEGORY in categories(signs) else [])
+    """Categories whose clips are extracted: every model category (+ the static test set if asked)."""
+    out = model_categories(signs)
     if include_static:
         out += [c for c in categories(signs) if c in cfg.EXCLUDED_CATEGORIES]
     return out
@@ -214,7 +214,7 @@ def rejected_files(paths: cfg.Paths) -> set[str]:
 # ----------------------------------------------------------------------------
 def usable_samples(paths: cfg.Paths, data_dir: Path, settings: dict | None = None) -> pd.DataFrame:
     """Index rows that may be used: extracted ok, still kept in metadata, not rejected,
-    detection >= threshold (except none). Adds a column 'excluded_reason' on a copy of all rows."""
+    detection >= threshold. Adds a column 'excluded_reason' on a copy of all rows."""
     s = settings or cfg.load_settings()
     thr = float(s.get("min_hand_detect_rate", 0.8))
     idx = read_index(paths)
@@ -231,7 +231,7 @@ def usable_samples(paths: cfg.Paths, data_dir: Path, settings: dict | None = Non
             reasons.append("no longer kept / expert rejected")
         elif r["source_file"] in rejected:
             reasons.append("rejected in Validation")
-        elif r["category"] != cfg.NONE_CATEGORY and not (r["hand_detect_rate"] >= thr):
+        elif not (r["hand_detect_rate"] >= thr):
             reasons.append(f"hand detection below {thr:.0%}")
         else:
             reasons.append("")

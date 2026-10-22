@@ -12,9 +12,6 @@ from ui import common, data_source, p_data, p_final, p_live, p_paper, p_preproce
 
 RENDER = {"data": p_data.render, "preprocess": p_preprocess.render, "test": p_test.render, "final": p_final.render,
           "live": p_live.render, "paper": p_paper.render}
-ICONS = {state.DONE: ":material/check_circle:", state.READY: ":material/radio_button_unchecked:",
-         state.LOCKED: ":material/lock:"}
-STATE_WORD = {state.DONE: "done", state.READY: "ready", state.LOCKED: "locked"}
 
 
 def guarded(fn, *args):
@@ -48,7 +45,7 @@ def settings_page():
 
 
 pages = {key: st.Page(make_page(key), title=title, url_path=key, default=(key == "data"))
-         for key, title in state.STEPS}
+         for key, title, _ in state.PAGES}
 pages["settings"] = st.Page(settings_page, title="Settings", url_path="settings")
 nav = st.navigation(list(pages.values()), position="hidden")
 
@@ -56,25 +53,10 @@ with st.sidebar:
     st.html('<div class="sb-title">HUDYAT Trainer</div>'
             '<div class="sb-sub">FSL clips → landmarks → models</div>')
     data_source.switcher("ds_pick")
-    states = state.step_states(snap)
-    for i, (key, title) in enumerate(state.STEPS):
-        s, reason = states[key]
-        with st.container(key=f"step_{s}_{key}"):
-            st.page_link(pages[key], label=f"{i + 1}. {title}", icon=ICONS[s],
-                         help=reason or STATE_WORD[s].capitalize())
-    st.html("<style>"
-            '[class*="st-key-step_done"] [data-testid="stIconMaterial"]{color:#2E7D32}'
-            '[class*="st-key-step_ready"] [data-testid="stIconMaterial"]{color:#1F4E99}'
-            '[class*="st-key-step_locked"] [data-testid="stIconMaterial"]{color:#B5B5B0}'
-            '[class*="st-key-step_locked"] p{color:#6B6B6B}'
-            "</style>")
-    st.html('<div class="sb-legend">✓ done · ○ ready · locked = an earlier step is needed</div>')
-    nxt = state.next_step(states)
+    for key, title, icon in state.PAGES:
+        st.page_link(pages[key], label=title, icon=icon)
     if not snap.ok:
-        st.html('<div class="sb-next">Start here: <b>1. Data</b>, choose the recordings.</div>')
-    elif nxt:
-        n = [k for k, _ in state.STEPS].index(nxt) + 1
-        st.html(f'<div class="sb-next">Next: <b>{n}. {dict(state.STEPS)[nxt]}</b></div>')
+        st.html('<div class="sb-next">Start here: <b>Data</b>, choose the recordings.</div>')
     running = jobs.busy(snap.paths)
     if running:
         st.html(f'<div class="sb-job">{jobs.JOB_TITLES.get(running, running)} is running…</div>')

@@ -24,7 +24,7 @@ def test_second_job_refused_while_first_holds_lock(paths):
     assert jobs.acquire_lock(paths, "train", "tok1", None)
     assert jobs.busy(paths) == "train"
     assert not jobs.acquire_lock(paths, "extract", "tok2", None)
-    with pytest.raises(PlainError, match="Final model training is still running"):
+    with pytest.raises(PlainError, match="Model training is still running"):
         jobs.run_job("extract", lambda ctx: None, paths=paths)
     jobs.release_lock(paths, "wrong-token")
     assert jobs.busy(paths) == "train"

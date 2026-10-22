@@ -10,7 +10,7 @@ import streamlit as st
 from trainer import paper
 
 from . import data_source, state
-from .common import banner, esc, job_button, job_monitor, note, page_header, section
+from .common import banner, esc, job_button, job_monitor, note, page_header, section, table
 
 
 def _captions(text: str) -> dict[str, str]:
@@ -18,36 +18,62 @@ def _captions(text: str) -> dict[str, str]:
 
 
 def render(snap: state.Snapshot) -> None:
-    page_header("Step 6", "Results for the paper",
-                "Makes publication-ready figures (300 dpi PNG and vector PDF) and tables of one category, with a "
-                "suggested caption for each figure and every key number in one summary.")
+    page_header(None, "Results for the paper", "Figures, tables and captions for one category.")
     if not snap.ok:
         data_source.missing(snap)
         return
     cats = sorted({r["category"] for r in snap.runs if r["complete"]}) or snap.model_cats
     if not cats:
-        banner("info", "Nothing to show yet.", "Run a test on step 3 first.")
+        banner("info", "Nothing to show yet.", "Run a test on the Test the model page first.")
         return
     cat = state.pick_category(cats, "paper")
-    job_button("paper", "Generate figures", ["--category", cat], None, key="pa_generate")
+    args = ["--category", cat]
+    try:
+        auto = paper.pick_runs(snap.paths, cat)
+    except Exception:                                        # noqa: BLE001  (fall back to choosing automatically)
+        auto = {}
+    c1, c2 = st.columns(2)
+    for col, test, key in ((c1, "random", "test1"), (c2, "loso", "test2")):
+        runs = [r for r in snap.runs if r["category"] == cat and r["test"] == test and r["complete"]]
+        if not runs:
+            continue
+        ids = [r["run_id"] for r in runs]
+        lab = {r["run_id"]: f"{r['run_id']} · accuracy {(r['accuracy_mean'] or 0) * 100:.2f} %"
+               for r in runs}
+        default = (auto.get(key) or {}).get("run_id")
+        pick = col.selectbox(f"{'Test 1: random split' if key == 'test1' else 'Test 2: leave-one-signer-out'} run",
+                             ids, index=ids.index(default) if default in ids else 0, format_func=lab.get,
+                             key=f"pa_{key}_{cat}")
+        args += [f"--{key}", pick]
+    job_button("paper", "Generate figures", args, None, key="pa_generate")
     job_monitor("paper")
-    out = snap.paths.paper
+    out = paper.out_dir(snap.paths, cat)
     meta_p = out / "paper.json"
     if not meta_p.exists():
-        note("Figures appear here after Generate figures. Nothing is made for data that doesn't exist yet; the page "
-             "says what is missing.")
+        note("Press Generate figures. (They are also made by themselves each time you train this category's model.)")
         return
     meta = json.loads(meta_p.read_text(encoding="utf-8"))
-    if meta.get("category") != cat:
-        banner("info", f"The figures below are of {meta.get('category')}.", f"Press Generate figures to make them for {cat}.")
+    note(f"Made {esc(meta.get('created', '').replace('T', ' ')[:16])}.")
     z = out / "paper.zip"
     if z.exists():
         st.download_button("Download everything (.zip)", z.read_bytes(), file_name=f"hudyat_paper_{meta['category']}.zip",
                            mime="application/zip", key="pa_zip", type="primary")
     for m in meta.get("missing", []):
         banner("warning", m)
+    for name, title in (("table6_random", "Table 6: random split"), ("table7_loso", "Table 7: leave-one-signer-out"),
+                        ("table7_loso_per_fold", "Table 7 per fold"), ("errors_loso", "Errors in Test 2"),
+                        ("errors_random", "Errors in Test 1")):
+        p = out / "tables" / f"{name}.csv"
+        if p.exists():
+            import pandas as pd
+            df = pd.read_csv(p, dtype=str, keep_default_na=False)
+            section(title)
+            if df.empty:
+                note("None.")
+            else:
+                table(df)
     caps = _captions((out / "captions.md").read_text(encoding="utf-8")) if (out / "captions.md").exists() else {}
-    section("Figures", "white background, one accent colour, no titles: captions go in the paper")
+    section("Figures")
     figs = meta.get("figures", [])
     for i in range(0, len(figs), 2):
         cols = st.columns(2, gap="medium")
@@ -65,12 +91,12 @@ def render(snap: state.Snapshot) -> None:
                 if pdf.exists():
                     c2.download_button("PDF (vector)", pdf.read_bytes(), file_name=pdf.name, mime="application/pdf",
                                        key=f"pa_pdf_{name}", use_container_width=True)
-    section("Tables", "CSV, and Markdown ready to paste into Word")
+    section("Tables")
     md = out / "tables" / "tables.md"
     if md.exists():
         with st.expander("Show the tables"):
             st.markdown(md.read_text(encoding="utf-8"))
-    section("Summary", "every key number with the run it came from")
+    section("Summary")
     rs = out / "results_summary.md"
     if rs.exists():
         with st.expander("Show results_summary.md", expanded=True):
