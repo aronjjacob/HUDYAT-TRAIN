@@ -146,7 +146,7 @@ def test_clip_table_refuses_old_128_samples(env):
     idx = ds.read_index(paths)
     idx.loc[0, "format"] = ""
     ds.write_index(paths, idx.to_dict("records"))
-    with pytest.raises(ds.PlainError, match="before the new format") as e:
+    with pytest.raises(ds.PlainError, match="before the new sample format") as e:
         E.clip_table("cat")
     assert "Extract landmarks" in e.value.hint
 

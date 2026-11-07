@@ -100,10 +100,32 @@ def test_export_refuses_a_model_without_the_apps_features(env):
     final.run(Ctx(), "cat", opts={"epochs": 1, "aug_factor": 1, "batch_size": 8})
     p = cfg.Paths().model_dir("cat") / "config.json"
     conf = json.loads(p.read_text())
-    conf["feature_version"], conf["input_shape"] = 3, [32, 137]
+    conf["feature_version"], conf["input_shape"] = 4, [32, 137]
     p.write_text(json.dumps(conf))
     with pytest.raises(ds.PlainError, match="app's features"):
         X.export_category(Ctx(), "cat")
+
+
+def test_export_of_a_feature_v3_model(env):
+    """v3 (hand + face location, Family): 141 values per frame, the face model named in the export and the catalog."""
+    import hashlib
+    from trainer import final
+    from trainer.landmarks import face_model_path
+    final.run(Ctx(), "cat", opts={"epochs": 1, "aug_factor": 1, "batch_size": 8, "feature_version": 3})
+    check = X.export_category(Ctx(), "cat")
+    d = cfg.Paths().exports / check["export_name"]
+    assert check["ok"] and check["real_clips"] and d.name == "cat-dabest-recorder-v3"
+    meta = json.loads((d / "model.json").read_text())
+    pre = meta["preprocessing"]
+    assert meta["inputShape"] == [32, 141] and pre["normalization"] == "hand-face-location-v1" and pre["features"] == 141
+    face_sha = hashlib.sha256(face_model_path(cfg.data_dir()).read_bytes()).hexdigest()
+    assert pre["face"]["model_sha256"] == face_sha and (pre["face"]["nose"], pre["face"]["forehead"], pre["face"]["chin"]) == (1, 10, 152)
+    assert len(pre["layout"]) == 7 and pre["trainer"]["feature_version"] == 3
+    entry = json.loads((d / "catalog_entry.json").read_text())
+    assert entry["faceUrl"] == f"./shared/{face_sha}.task" and entry["faceSha256"] == face_sha and entry["faceBytes"] > 0
+    assert np.array(json.loads((d / "parity.json").read_text())["inputs"]).shape[1:] == (32, 141)
+    assert "face detector" in (d / "README.txt").read_text()
+    assert list(X.to_app_layout(np.arange(141))[128:]) == list(range(128, 141))    # the location values stay in place
 
 
 def test_models_record_their_normalization_and_older_ones_are_refused(env):

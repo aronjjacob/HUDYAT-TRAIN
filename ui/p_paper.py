@@ -10,7 +10,7 @@ import streamlit as st
 from trainer import paper
 
 from . import data_source, state
-from .common import banner, esc, job_button, job_monitor, note, page_header, section, table
+from .common import banner, esc, headline, job_button, job_monitor, note, page_header, section, table
 
 
 def _captions(text: str) -> dict[str, str]:
@@ -18,7 +18,7 @@ def _captions(text: str) -> dict[str, str]:
 
 
 def render(snap: state.Snapshot) -> None:
-    page_header(None, "Results for the paper", "Figures, tables and captions for one category.")
+    page_header(state.step_label("paper"), "Results for the paper", "Figures, tables and captions for one category.")
     if not snap.ok:
         data_source.missing(snap)
         return
@@ -26,7 +26,34 @@ def render(snap: state.Snapshot) -> None:
     if not cats:
         banner("info", "Nothing to show yet.", "Run a test on the Test the model page first.")
         return
+    made = [c for c in cats if (paper.out_dir(snap.paths, c) / "paper.json").exists()]
+    headline(f"{len(made)} of {len(cats)} categories with figures", "Figures, tables and captions, per category",
+             len(made), len(cats))
     cat = state.pick_category(cats, "paper")
+    out = paper.out_dir(snap.paths, cat)
+    meta_p = out / "paper.json"
+    meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.exists() else None
+    tabs = st.tabs(["Generate", "Tables", "Figures", "Summary"])
+    with tabs[0]:
+        generate(snap, cat, out, meta)
+    if not meta:
+        for t in tabs[1:]:
+            with t:
+                note("Nothing yet. Generate the figures first.")
+        return
+    with tabs[1]:
+        tables(out)
+    with tabs[2]:
+        figures(out, meta.get("figures", []))
+    with tabs[3]:
+        rs = out / "results_summary.md"
+        if rs.exists():
+            st.markdown(rs.read_text(encoding="utf-8"))
+        note(f"SENYAS benchmark values: {esc(paper.SENYAS['source'])}. Constants in trainer/paper.py.")
+
+
+def generate(snap: state.Snapshot, cat: str, out, meta: dict | None) -> None:
+    """Pick the Test 1 / Test 2 runs, Generate figures, then the .zip with everything."""
     args = ["--category", cat]
     try:
         auto = paper.pick_runs(snap.paths, cat)
@@ -47,19 +74,21 @@ def render(snap: state.Snapshot) -> None:
         args += [f"--{key}", pick]
     job_button("paper", "Generate figures", args, None, key="pa_generate")
     job_monitor("paper")
-    out = paper.out_dir(snap.paths, cat)
-    meta_p = out / "paper.json"
-    if not meta_p.exists():
-        note("Press Generate figures. (They are also made by themselves each time you train this category's model.)")
+    if not meta:
+        note("Press Generate figures. They are also made by themselves each time you train this category's model.")
         return
-    meta = json.loads(meta_p.read_text(encoding="utf-8"))
     note(f"Made {esc(meta.get('created', '').replace('T', ' ')[:16])}.")
     z = out / "paper.zip"
     if z.exists():
-        st.download_button("Download everything (.zip)", z.read_bytes(), file_name=f"hudyat_paper_{meta['category']}.zip",
+        st.download_button("Download everything as .zip", z.read_bytes(), file_name=f"hudyat_paper_{meta['category']}.zip",
                            mime="application/zip", key="pa_zip", type="primary")
     for m in meta.get("missing", []):
         banner("warning", m)
+    with st.expander("Details"):
+        note(f"Folder: {esc(out)} · runs used: " + ", ".join(f"{k} {v}" for k, v in meta["runs"].items() if v))
+
+
+def tables(out) -> None:
     for name, title in (("table6_random", "Table 6: random split"), ("table7_loso", "Table 7: leave-one-signer-out"),
                         ("table7_loso_per_fold", "Table 7 per fold"), ("errors_loso", "Errors in Test 2"),
                         ("errors_random", "Errors in Test 1")):
@@ -72,9 +101,14 @@ def render(snap: state.Snapshot) -> None:
                 note("None.")
             else:
                 table(df)
+    md = out / "tables" / "tables.md"
+    if md.exists():
+        with st.expander("The same tables as Markdown, to copy"):
+            st.markdown(md.read_text(encoding="utf-8"))
+
+
+def figures(out, figs: list[str]) -> None:
     caps = _captions((out / "captions.md").read_text(encoding="utf-8")) if (out / "captions.md").exists() else {}
-    section("Figures")
-    figs = meta.get("figures", [])
     for i in range(0, len(figs), 2):
         cols = st.columns(2, gap="medium")
         for col, name in zip(cols, figs[i:i + 2]):
@@ -84,23 +118,10 @@ def render(snap: state.Snapshot) -> None:
             with col.container(border=True):
                 st.image(str(png))
                 st.html(f'<div class="note"><b style="color:#1A1A1A">Figure {figs.index(name) + 1}</b> '
-                        f'({esc(name)}). {esc(caps.get(name, ""))}</div>')
+                        f'· {esc(name)}. {esc(caps.get(name, ""))}</div>')
                 c1, c2 = st.columns(2)
-                c1.download_button("PNG (300 dpi)", png.read_bytes(), file_name=png.name, mime="image/png",
+                c1.download_button("PNG · 300 dpi", png.read_bytes(), file_name=png.name, mime="image/png",
                                    key=f"pa_png_{name}", use_container_width=True)
                 if pdf.exists():
-                    c2.download_button("PDF (vector)", pdf.read_bytes(), file_name=pdf.name, mime="application/pdf",
+                    c2.download_button("PDF · vector", pdf.read_bytes(), file_name=pdf.name, mime="application/pdf",
                                        key=f"pa_pdf_{name}", use_container_width=True)
-    section("Tables")
-    md = out / "tables" / "tables.md"
-    if md.exists():
-        with st.expander("Show the tables"):
-            st.markdown(md.read_text(encoding="utf-8"))
-    section("Summary")
-    rs = out / "results_summary.md"
-    if rs.exists():
-        with st.expander("Show results_summary.md", expanded=True):
-            st.markdown(rs.read_text(encoding="utf-8"))
-    note(f"SENYAS benchmark values: {esc(paper.SENYAS['source'])} (constants in trainer/paper.py).")
-    with st.expander("Details"):
-        note(f"Folder: {esc(out)} · runs used: " + ", ".join(f"{k} {v}" for k, v in meta["runs"].items() if v))

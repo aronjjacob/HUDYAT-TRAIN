@@ -47,7 +47,7 @@ def test_preprocess_json_states_everything_the_browser_needs(env):
     run_id = E.list_runs(cfg.Paths())[0]["run_id"]
     final.run(Ctx(), "cat", from_run=run_id, fit=FakeFit())
     p = json.loads((cfg.Paths().model_dir("cat") / "preprocess.json").read_text())
-    assert p["frames"] == 32 and p["stored_frame_values"] == 136
+    assert p["frames"] == 32 and p["stored_frame_values"] == 149
     assert p["feature_version"] == 1 and p["features_per_frame"] == 128
     assert p["handedness"]["canonical"] is True and p["handedness"]["default_hand"] == "auto"
     assert p["labels"] == list(SIGNS)

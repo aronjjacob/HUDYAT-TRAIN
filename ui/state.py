@@ -15,6 +15,7 @@ from trainer import settings as cfg
 PAGES = [("data", "Data", ":material/folder_open:"), ("preprocess", "Preprocess", ":material/back_hand:"),
          ("test", "Test the model", ":material/fact_check:"), ("final", "Train model", ":material/model_training:"),
          ("live", "Live test", ":material/videocam:"), ("paper", "Results for the paper", ":material/article:")]
+PAGE_OBJS: dict = {}                   # page key -> st.Page, filled by trainer_app.py (for the "Next" links)
 
 
 def _mtime(p: Path) -> float:
@@ -140,6 +141,28 @@ def snapshot() -> Snapshot:
     snap.exported = [c for c in snap.finals if last_export(paths, c)]
     snap.live_cats = sorted(p.stem for p in paths.live_tests.glob("*.csv")) if paths.live_tests.exists() else []
     return snap
+
+
+def steps_done(snap: Snapshot) -> dict[str, bool]:
+    """Which steps of the usual order have been done at least once (pages stay open either way)."""
+    paper = snap.paths.paper
+    return {"data": snap.ok and not snap.kept.empty,
+            "preprocess": bool(snap.n_rich) and not snap.n_todo,
+            "test": any(r["complete"] for r in snap.runs),
+            "final": bool(snap.finals),
+            "live": bool(snap.live_cats),
+            "paper": paper.exists() and any(paper.glob("*/paper.json"))}
+
+
+def next_step(snap: Snapshot) -> str | None:
+    """The first step that hasn't been done yet."""
+    done = steps_done(snap)
+    return next((k for k, _, _ in PAGES if not done[k]), None)
+
+
+def step_label(key: str) -> str:
+    i = [k for k, _, _ in PAGES].index(key)
+    return f"Step {i + 1} of {len(PAGES)}"
 
 
 # ----------------------------------------------------------------------------

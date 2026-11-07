@@ -77,8 +77,8 @@ def test_app_clip_is_two_seconds_from_the_first_hand():
     seg = live.AppClipSegmenter(30.0)
     assert seg.n_max == 60
     for _ in range(10):
-        assert seg.push(np.zeros(136), 0) is None and not seg.signing
-    out = [seg.push(np.ones(136), 1 if i < 20 else 0) for i in range(60)]   # hands down after 0.7 s: still 2 s
+        assert seg.push(np.zeros(149), 0) is None and not seg.signing
+    out = [seg.push(np.ones(149), 1 if i < 20 else 0) for i in range(60)]   # hands down after 0.7 s: still 2 s
     assert all(o is None for o in out[:-1]) and out[-1] is not None
     assert len(out[-1].frames) == 60 and out[-1].reason == "clip_2s"
 
@@ -196,7 +196,7 @@ def test_the_documented_javascript_matches_the_trainer(tmp_path):
     pres = [0] * 10 + [1] * 30 + [0] * 12 + [1] * 3 + [0] * 10 + [1] * 100 + [0] * 10 + [1] * 25 + [0] * 8
     seg, py_windows = live.LiveSegmenter(fps), []
     for i, p in enumerate(pres):
-        w = seg.push(np.full(136, i, np.float32), p)
+        w = seg.push(np.full(149, i, np.float32), p)
         if w is not None:
             py_windows.append([int(w.frames[0, 0]), len(w.frames), w.reason])
     # 2. clips: right-handed with dropouts, left-handed (Left label only), both hands held still
@@ -265,3 +265,125 @@ def test_a_feature_v2_model_gets_the_numbers_it_was_trained_on(env):
     assert trainer_clf.feature_version == 2
     np.testing.assert_allclose(trainer_clf.classify(window_of(r), "right")["top3"][0][1],
                                live.AppClassifier(d, "fixed").classify(window_of(r), "right")["top3"][0][1], atol=1e-4)
+
+
+def test_the_live_test_can_pick_any_export_of_a_category(env, monkeypatch):
+    """Training v2 after v1 replaces the trainer model, but both exports stay: the Live test lists both, with their
+    feature version and model run, and runs the one picked."""
+    from trainer import dataset as ds
+    from trainer import final, live_window
+    final.run(Ctx(), "cat", opts={"epochs": 1, "aug_factor": 1, "batch_size": 8})
+    v1 = X.export_category(Ctx(), "cat")
+    final.run(Ctx(), "cat", opts={"epochs": 1, "aug_factor": 1, "batch_size": 8, "feature_version": 2})
+    v2 = X.export_category(Ctx(), "cat")
+    paths = cfg.Paths()
+    found = X.list_exports(paths, "cat")
+    assert [e["name"] for e in found] == [v2["export_name"], v1["export_name"]]          # newest first
+    assert [e["feature_version"] for e in found] == [2, 1]
+    assert [e["model_run_id"] for e in found] == [v2["model_run_id"], v1["model_run_id"]]
+    assert found[0]["current"] and not found[1]["current"]          # v2 is the trainer's model now
+    assert X.list_exports(paths, "other") == []
+    assert X.export_dir(paths, "cat", v1["export_name"]) == paths.exports / v1["export_name"]
+    assert X.export_dir(paths, "cat", None) == paths.exports / v2["export_name"]
+    for bad in ("../cat-dabest-recorder-v1", "nope", v1["export_name"].replace("cat", "other")):
+        with pytest.raises(ds.PlainError):
+            X.export_dir(paths, "cat", bad)
+    assert live.AppClassifier(X.export_dir(paths, "cat", v1["export_name"])).feature_version == 1
+    seen = {}
+    monkeypatch.setattr(live_window, "run", lambda ctx, category, **kw: seen.update(kw) or {"message": "ok"})
+    from trainer import cli
+    assert cli.main("live", ["--category", "cat", "--recognizer", "app", "--export", v1["export_name"]]) == 0
+    assert seen["export"] == v1["export_name"]
+
+
+def test_live_attempts_are_reported_per_model(env):
+    paths = cfg.Paths()
+    for run, fv, ok in (("final-cat-1", 1, 1), ("final-cat-1", 1, 0), ("final-cat-2", 2, 1)):
+        live.save_attempt(paths, "cat", "T1", "right", "A", "A", 0.9, ok, 300.0, run, fv, "app", "fixed", 0.5, 800.0)
+    df = live.read_attempts(paths.live_tests / "cat.csv")
+    rows = live.by_model(df)
+    assert [(r["model_run_id"], r["feature_version"], r["attempts"], r["accuracy"]) for r in rows] == [
+        ("final-cat-1", 1, 2, 0.5), ("final-cat-2", 2, 1, 1.0)]
+
+
+# the app's locationFeatures + normalizeFrameLocation (client/src/features/fsl-recognition/normalize.ts) without types
+NORMALIZE_LOCATION_JS = """
+function locationFeatures(frame,face,width,height){
+ const out=new Float32Array(13);
+ if(!face||face.length<=152||!(height>0))return out;
+ const a=width/height,nose=face[1];
+ const size=Math.hypot((face[10].x-face[152].x)*a,face[10].y-face[152].y);
+ if(!Number.isFinite(size)||size<1e-6)return out;
+ for(let slot=0;slot<2;slot++){
+  if(!frame[126+slot])continue;
+  [0,4,8].forEach((point,i)=>{
+   const base=slot*63+point*3;
+   out[slot*6+i*2]=(frame[base]-nose.x)*a/size;
+   out[slot*6+i*2+1]=(frame[base+1]-nose.y)/size;
+  });
+ }
+ out[12]=1;
+ return out;
+}
+function normalizeFrameLocation(frame,face,width,height){
+ const out=new Float32Array(141),hands=normalizeFrame(frame,width,height),location=locationFeatures(frame,face,width,height);
+ out.set(hands);
+ for(let slot=0;slot<2;slot++)if(!hands[126+slot])location.fill(0,slot*6,slot*6+6);
+ out.set(location,128);
+ return Array.from(out);
+}
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
+def test_the_documented_javascript_gives_feature_v3_like_the_trainer(tmp_path):
+    """Family (hand-face-location-v1): the app's per-frame location values, resampled and mirrored by the documented
+    sign capture, equal the trainer's recommended input for an exported v3 model."""
+    from test_features import face_points
+    from trainer import landmarks as L
+    fps, rng = 30.0, np.random.default_rng(7)
+    cases = []
+    for T, left, right, gap, no_face in ((40, False, True, {12, 13}, {5, 20, 21}), (36, True, False, set(), {30}),
+                                         (45, True, True, {20}, set(range(0, 45, 7)))):
+        base = {lab: rng.uniform(0.35, 0.6, (21, 3)).astype(np.float32) for lab in ("Left", "Right")}
+        rich, counts, raws, faces = [], [], [], []
+        for t in range(T):
+            hs = []
+            for lab, on, sign in (("Left", left, 1), ("Right", right, -1)):
+                if on and t not in gap:
+                    lm = base[lab].copy()
+                    lm[:, 0] += sign * 0.004 * t
+                    lm[:, 1] -= 0.006 * t                       # the hand rises towards the forehead
+                    hs.append(L.Hand(lab, 0.9, lm))
+            face = None if t in no_face else face_points(nose=(0.5 + 0.001 * t, 0.4), seed=t)
+            rich.append(F.frame_vector_rich(hs, 1280, 720, face)[0])
+            counts.append(len(hs))
+            raw = np.zeros(128)
+            for h in hs:
+                slot = 0 if h.label == "Left" else 1
+                raw[slot * 63:slot * 63 + 63] = h.landmarks.astype(np.float64).ravel()
+                raw[126 + slot] = 1
+            raws.append(raw.tolist())
+            faces.append(None if face is None else [{"x": float(p[0]), "y": float(p[1])} for p in face[:153]])
+        cases.append((live.Window(np.stack(rich), np.array(counts), fps, "hands_gone"), raws, faces))
+    (tmp_path / "in.json").write_text(json.dumps({"fps": fps, "clips": [{"raws": r, "faces": f} for _, r, f in cases]}))
+    script = NORMALIZE_FRAME_JS + NORMALIZE_LOCATION_JS + doc_js() + """
+const fs = require('fs');
+const inp = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const clips = inp.clips.map(c => {
+  const items = c.raws.map((raw, i) => ({raw, norm: normalizeFrameLocation(raw, c.faces[i], 1280, 720)}));
+  return Object.fromEntries(['right', 'left', 'auto'].map(h => [h, recommendedInput(items, inp.fps, 1280, 720, h)]));
+});
+fs.writeFileSync(process.argv[3], JSON.stringify({clips}));
+"""
+    (tmp_path / "doc.js").write_text(script, encoding="utf-8")
+    subprocess.run(["node", str(tmp_path / "doc.js"), str(tmp_path / "in.json"), str(tmp_path / "out.json")],
+                   check=True, capture_output=True, timeout=60)
+    out = json.loads((tmp_path / "out.json").read_text())["clips"]
+    for (w, _, _), o in zip(cases, out):
+        for hand in ("right", "left", "auto"):
+            py, info = live.recommended_input(w, hand, version=3)
+            assert py.shape == (32, 141) and o[hand]["hand"] == info["hand_used"]
+            np.testing.assert_allclose(np.array(o[hand]["input"]), py, atol=1e-4)
+    first = np.array(out[0]["right"]["input"])
+    assert first[:, 140].any() and (first[:, 135] < 0).any()       # a face was found; the Right wrist rose above the nose

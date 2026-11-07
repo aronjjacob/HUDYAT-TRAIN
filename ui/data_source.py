@@ -15,7 +15,7 @@ from trainer import settings as cfg
 from trainer.dataset import PlainError
 from trainer.upload import find_recorder_root, import_folder, import_zip, list_imports, scan_folder, scan_zip
 
-from .common import banner, note, section, stats
+from .common import banner, note, plural, section, stats
 
 PICK_FOLDER = (
     "import tkinter as tk, sys\n"
@@ -26,12 +26,12 @@ PICK_FOLDER = (
 )
 LAYOUTS_HTML = (
     '<div class="note" style="font-size:13.5px;line-height:1.7">'
-    "<b>What can be added</b> (a .zip or a folder):<br>"
-    "• <b>A copy of a HUDYAT - HAND TRACKER folder</b> (signs.csv + dataset).<br>"
+    "<b>What can be added</b>, as a .zip or a folder:<br>"
+    "• <b>A copy of a HUDYAT - HAND TRACKER folder</b> with signs.csv and dataset.<br>"
     r"• <b>Videos per signer</b>: <code>category\sign\S1…S7\file.mp4</code>, like the recorder's "
     r"<code>dataset\raw</code>.<br>"
-    "• <b>A photo dataset</b> with one folder per letter, e.g. the Kaggle FSL alphabet "
-    r"(<code>A\*.jpg</code>, <code>B\*.jpg</code> …). Photos have no signer IDs, so only Test 1 is possible.<br>"
+    "• <b>A photo dataset</b> with one folder per letter, e.g. the Kaggle FSL alphabet: "
+    r"<code>A\*.jpg</code>, <code>B\*.jpg</code> … Photos have no signer IDs, so only Test 1 is possible.<br>"
     "You see what was found first; nothing is copied until you press <b>Import</b>. The original is never "
     "changed.</div>")
 SESSION_PREFIXES = ("pp_", "dt_", "ts_", "fm_", "lv_", "pa_", "cat_")
@@ -84,7 +84,7 @@ def available() -> list[tuple[str, Path]]:
         out.append(("HAND TRACKER recordings", found))
     if current and not cfg.import_name(current) and (not found or Path(current) != found) and current.exists():
         out.append((f"Recordings in {current.name}", current))
-    out += [(f"{name} (uploaded)", root) for name, root in list_imports()]
+    out += [(f"{name} · uploaded", root) for name, root in list_imports()]
     return out
 
 
@@ -97,15 +97,15 @@ def label_of(path: Path | None) -> str:
 
 def show_scan(res) -> None:
     """What a scan found, in plain language."""
-    who = (f"{len(res.signers)}" if res.signers else "none (photos)" if res.n_photos else "none")
+    who = (f"{len(res.signers)}" if res.signers else "none, photos" if res.n_photos else "none")
     stats([("Layout", res.layout or "—", ""), ("Signers", who, ""), ("Signs", len(res.signs), ""),
            ("Photos" if res.n_photos and res.n_photos == res.n_clips else "Clips", res.n_clips,
             "" if res.n_clips else "err")])
     if res.signers:
-        note("Signers: " + ", ".join(f"{g} ({h + '-handed' if h else 'hand not given: right'})"
+        note("Signers: " + ", ".join(f"{g} {h + '-handed' if h else 'right-handed, hand not given'}"
                                      for g, h in res.signers.items()) + ".")
     for p in res.problems:
-        banner("error", p, "Fix the folder (or the .zip) and try again.")
+        banner("error", p, "Fix the folder or the .zip and try again.")
     for n in res.notes:
         note(n)
 
@@ -115,7 +115,7 @@ def add_panel(key: str = "add") -> None:
     st.html(LAYOUTS_HTML)
     tab_zip, tab_folder = st.tabs(["Upload a .zip", "Add a folder"])
     with tab_zip:
-        up = st.file_uploader("Dataset (.zip)", type=["zip"], key=f"{key}_zip")
+        up = st.file_uploader("Dataset .zip", type=["zip"], key=f"{key}_zip")
         if up is not None:
             sig = (up.name, up.size)
             if st.session_state.get(f"{key}_zip_sig") != sig:
@@ -127,7 +127,7 @@ def add_panel(key: str = "add") -> None:
             name = st.text_input("Name", value=Path(up.name).stem, key=f"{key}_zip_name",
                                  placeholder="e.g. fsl_alphabet")
             if st.button("Import", key=f"{key}_do_zip", type="primary", disabled=not res.ok):
-                with st.spinner(f"Unpacking {up.name}... (large files take a while)"):
+                with st.spinner(f"Unpacking {up.name}... Large files take a while."):
                     try:
                         done = import_zip(up, name or up.name)
                     except PlainError as e:
@@ -154,7 +154,7 @@ def add_panel(key: str = "add") -> None:
             return
         rec = find_recorder_root(src) if (src / "signs.csv").exists() else None
         if rec is not None:
-            note("This is a HUDYAT - HAND TRACKER folder: it is used where it is (read only, nothing is copied).")
+            note("This is a HUDYAT - HAND TRACKER folder: it is used where it is, read only; nothing is copied.")
             if st.button("Use this folder", key=f"{key}_use_rec", type="primary"):
                 use(rec, f"Using the recordings in {rec}.")
             return
@@ -173,7 +173,7 @@ def add_panel(key: str = "add") -> None:
 
 
 def _done(res) -> None:
-    msg = f"Imported '{res.name}': {res.n_used} file(s) in {len(res.labels)} sign(s)."
+    msg = f"Imported '{res.name}': {plural(res.n_used, 'file')} in {plural(len(res.labels), 'sign')}."
     if res.notes:
         msg += " " + " ".join(res.notes)
     use(res.root, msg)

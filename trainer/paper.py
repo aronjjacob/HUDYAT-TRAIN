@@ -399,9 +399,9 @@ def generate(ctx, category: str, test1: str | None = None, test2: str | None = N
                 z.write(p, p.relative_to(out).as_posix())
     final_zip = out / "paper.zip"
     shutil.move(str(zp), final_zip)
-    msg = f"Made {len(made)} figure(s) and {len(tables)} table(s) for {category}."
+    msg = f"Made {ds.plural(len(made), 'figure')} and {ds.plural(len(tables), 'table')} for {category}."
     if missing:
-        msg += f" {len(missing)} item(s) need more data (see the page)."
+        msg += f" {ds.plural(len(missing), 'item')} need more data; see the page."
     ctx.log(msg)
     return {"message": msg, "figures": made, "missing": missing, "zip": str(final_zip)}
 

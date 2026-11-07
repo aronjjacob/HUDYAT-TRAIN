@@ -96,8 +96,8 @@ def copy_folder(src: Path, dest: Path, progress=None) -> None:
     src = Path(src)
     if not src.is_dir():
         raise PlainError(f"The folder {src} does not exist.", "Choose the folder again.")
-    files = [p for p in src.rglob("*") if p.is_file() and (p.suffix.lower() in MEDIA_EXT or p.suffix.lower() == ".csv"
-                                                            or p.name == "hudyat_common.py")]
+    files = [p for p in src.rglob("*") if p.is_file() and (p.suffix.lower() in MEDIA_EXT + (".csv", ".npy")
+                                                            or p.name in ("hudyat_common.py", "dataset.json"))]
     if not files:
         raise PlainError(f"No photos or videos found in {src}.", "Choose the folder that holds the sign folders.")
     for i, p in enumerate(files):
@@ -186,7 +186,7 @@ def prepare(data: Path, name: str) -> UploadResult:
     media = sorted(p for p in data.rglob("*") if _is_media(p))
     if not media:
         raise PlainError("No photos or videos found in the upload.",
-                         "Put each sign in its own folder (e.g. A\\, B\\, ...) with its photos or videos inside.")
+                         "Put each sign in its own folder, e.g. A\\, B\\, ..., with its photos or videos inside.")
     signer_tree = [p for p in media if len(p.relative_to(data).parts) >= 4 and re.fullmatch(r"S\d+|PUB", p.parent.name)]
     if len(signer_tree) >= 0.8 * len(media):
         # layout 2: <category>/<sign>/<signer>/<file>
@@ -215,7 +215,7 @@ def prepare(data: Path, name: str) -> UploadResult:
             by_label[p.parent.name].append(p)
         if len(by_label) < 2:
             raise PlainError("The upload needs at least two sign folders.",
-                             "Put each sign in its own folder (e.g. A\\, B\\, ...) with its photos or videos inside.")
+                             "Put each sign in its own folder, e.g. A\\, B\\, ..., with its photos or videos inside.")
         splits = assign_splits(by_label)
         rows = []
         for label in sorted(by_label):
@@ -245,11 +245,31 @@ def prepare(data: Path, name: str) -> UploadResult:
     return res
 
 
+def install_landmarks(res: UploadResult, settings: dict | None = None) -> None:
+    """A landmarks-only dataset (dataset_export.py): its samples, index and review log become the work folder's, so
+    nothing needs extracting."""
+    root = Path(res.root)
+    if not cfg.landmarks_only(root):
+        return
+    if not (root / "landmarks_index.csv").exists():
+        raise PlainError("This landmark dataset has no landmarks_index.csv.", "Export it again from the trainer.")
+    work = cfg.Paths(dict(settings or cfg.load_settings(), data_dir=str(root))).work
+    work.mkdir(parents=True, exist_ok=True)
+    if (root / "landmarks").is_dir():
+        shutil.copytree(root / "landmarks", work / "landmarks", dirs_exist_ok=True)
+    for f in ("landmarks_index.csv", "validation.csv"):
+        if (root / f).exists():
+            shutil.copy2(root / f, work / f)
+    res.layout = "landmarks only"
+    res.notes.append("Landmarks only, no videos: nothing to extract. Go to Test the model or Train model.")
+
+
 def import_zip(zip_file, name: str, settings: dict | None = None) -> UploadResult:
     final, data = _new_dataset_dir(name, settings)
     try:
         unpack_zip(zip_file, data)
         res = prepare(data, final)
+        install_landmarks(res, settings)
     except BaseException:
         shutil.rmtree(data.parent, ignore_errors=True)
         raise
@@ -263,6 +283,7 @@ def import_folder(src: Path, name: str | None = None, settings: dict | None = No
     try:
         copy_folder(src, data, progress)
         res = prepare(data, final)
+        install_landmarks(res, settings)
     except BaseException:
         shutil.rmtree(data.parent, ignore_errors=True)
         raise
@@ -341,6 +362,12 @@ def _scan(names: list[str], read) -> ScanResult:
         if other:
             res.notes.append(f"Ignored: {int(meta['signer'].isin(other).sum())} row(s) of {', '.join(other)} "
                              "(only signers S1–S7 are used).")
+        if f"{r}dataset.json" in names and f"{r}landmarks_index.csv" in names:
+            res.layout = "landmarks only"
+            mine = meta[meta["status"] == "kept"]                  # also photo datasets, whose signer is not S1-S7
+            res.n_clips, res.signs = len(mine), dict(Counter(mine["sign_id"]))
+            res.notes.append(f"Landmarks only: {sum(n.startswith(r + 'landmarks/') and n.endswith('.npy') for n in names)} "
+                             "samples, no videos. Nothing to extract; it trains straight away.")
         if not res.n_clips:
             res.problems.append("This recorder folder has no kept clips of signers S1–S7 yet.")
         return res

@@ -5,9 +5,11 @@ each with probability 0.5; mirror with probability 0.5 but ONLY for signs whose
 mirror is allowed (mirror_ok == 1, or the global mirror option of a run). No shift (the wrist is the
 origin). A hand whose present flag is 0 stays all zeros.
 
-Works on 128-value frames and on the rich 136-value frames (docs/FEATURES.md). On rich frames the
+Works on 128-value frames and on the rich 149-value frames (docs/FEATURES.md). On rich frames the
 rotation also turns the raw wrist path, the size scaling leaves it alone, and noise on a wrist is relative to
-that hand's size. The model input is derived AFTER augmentation.
+that hand's size. The location against the face (README 6.7) is not rotated or scaled; it gets its own small
+jitter (`location_std`, in face sizes), and stays zero where the hand or the face is absent. The model input is
+derived AFTER augmentation.
 """
 
 from __future__ import annotations
@@ -19,10 +21,11 @@ from .landmarks import HAND_DIM, LEFT_FLAG, LEFT_OFFSET, N_FRAMES, RIGHT_FLAG, R
 
 DEFAULTS = {"factor": 5, "noise_std": 0.01, "scale": 0.10, "rotation_deg": 15.0,
             "time_warp": (0.10, 0.20), "dropout_frames": (1, 3), "p_time_warp": 0.5,
-            "p_dropout": 0.5, "p_mirror": 0.5}
+            "p_dropout": 0.5, "p_mirror": 0.5, "location_std": 0.03}
 
 SLOTS = ((LEFT_OFFSET, LEFT_FLAG), (RIGHT_OFFSET, RIGHT_FLAG))
 EXTRAS = ((LEFT_FLAG, F.L_WRIST, F.L_SCALE), (RIGHT_FLAG, F.R_WRIST, F.R_SCALE))     # rich frames only
+LOCATIONS = ((LEFT_FLAG, F.L_LOC), (RIGHT_FLAG, F.R_LOC))                               # rich frames only
 
 
 def _rich(x: np.ndarray) -> bool:
@@ -43,10 +46,14 @@ def zero_absent(x: np.ndarray) -> np.ndarray:
             absent = x[:, flag] < 0.5
             x[absent, wr] = 0.0
             x[absent, sc] = 0.0
+        no_face = x[:, F.FACE_FLAG] < 0.5
+        for flag, loc in LOCATIONS:
+            x[(x[:, flag] < 0.5) | no_face, loc] = 0.0
+        x[no_face, F.FACE_FLAG] = 0.0
     return x
 
 
-def add_noise(x, rng, std):
+def add_noise(x, rng, std, location_std=0.0):
     x = x.copy()
     for off, flag in SLOTS:
         present = x[:, flag] > 0.5
@@ -55,6 +62,12 @@ def add_noise(x, rng, std):
         for flag, wr, sc in EXTRAS:
             present = x[:, flag] > 0.5
             x[present, wr] += (rng.normal(0, std, (present.sum(), 3)) * x[present, sc][:, None]).astype(np.float32)
+        if location_std > 0:
+            for flag, loc in LOCATIONS:
+                on = (x[:, flag] > 0.5) & (x[:, F.FACE_FLAG] > 0.5)
+                if on.any():               # one shift for the whole clip (where the signer holds the sign) + jitter
+                    shift = rng.normal(0, location_std, 2)
+                    x[on, loc] += (np.tile(shift, 3) + rng.normal(0, location_std / 3, (on.sum(), 6))).astype(np.float32)
     return x
 
 
@@ -116,7 +129,7 @@ def augment_one(x: np.ndarray, rng: np.random.Generator, mirror_ok: bool, p: dic
         y = mirror(y)
     y = rotate(y, rng.uniform(-p["rotation_deg"], p["rotation_deg"]))
     y = scale(y, rng.uniform(1 - p["scale"], 1 + p["scale"]))
-    y = add_noise(y, rng, p["noise_std"])
+    y = add_noise(y, rng, p["noise_std"], p.get("location_std", 0.0))
     return zero_absent(y)
 
 

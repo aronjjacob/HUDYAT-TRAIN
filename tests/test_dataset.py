@@ -116,7 +116,7 @@ def test_extract_plan_redoes_samples_of_the_old_128_format(env):
     rows = []
     for t, fmt in zip(todo, ["", ds.SAMPLE_FORMAT]):                    # one old sample, one rich sample
         (paths.work / t["file"]).parent.mkdir(parents=True, exist_ok=True)
-        np.save(paths.work / t["file"], np.zeros((32, 128 if not fmt else 136), np.float32))
+        np.save(paths.work / t["file"], np.zeros((32, 128 if not fmt else 149), np.float32))
         rows.append(dict(t, status=ds.STATUS_OK, format=fmt))
     ds.write_index(paths, rows)
     todo2 = [t["file"] for t in extract.plan(paths, env, categories=["colors"])[0]]

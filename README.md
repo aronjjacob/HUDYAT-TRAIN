@@ -30,20 +30,23 @@ The app finds `Documents\HUDYAT - HAND TRACKER` by itself and uses its recording
 
 ## 2. The pages
 
-The sidebar is a plain menu: the dataset in use, the six pages and **⚙ Settings**. Every page can be
-opened at any time; a page that needs something first (e.g. landmarks) says so in plain words. The
-usual order is Data → Preprocess → Test the model → Train model → Live test → Results for the paper.
-Buttons that can't run yet are greyed out with the reason written under them. Each page has its
-own **Category** picker; the choice is remembered when you move between pages.
+The sidebar holds the **Dataset** in use (switch datasets here), the six pages numbered in the usual
+order (Data → Preprocess → Test the model → Train model → Live test → Results for the paper) and
+**⚙ Settings**. A step done at least once has a ✓, and **Next:** names the first step not done yet;
+a finished page ends with a link to the next one. Every page can still be opened at any time; a page
+that needs something first (e.g. landmarks) says so in plain words. Buttons that can't run yet are
+greyed out with the reason written under them. Each page has its own **Category** picker; the choice
+is remembered when you move between pages. Pages show the main result first; details sit in tabs
+(Test the model, Results for the paper) or folded boxes.
 
 | | Page | What you do there |
 |---|---|---|
-| 1 | **Data** | See what was recorded: signers (with their signing hand), signs, kept clips, clips per sign × signer (S1–S7, "—" = not recorded yet) and plain warnings (missing signers, re-record marks, low hand detection). **Look at a clip**: the video next to its landmark skeleton; **Reject** it with a reason (it is then left out of every test and model) or **Restore** it. **Change or add a dataset**: switch, or add a .zip / folder (see 2.1). |
-| 2 | **Preprocess** | Choose the **dataset** and the **categories to extract** (all, or e.g. only `greetings`). **Extract landmarks**: MediaPipe on every new kept clip of those categories (in parallel). Shows clips per category (extracted / to extract), hands per signer (left/right detected vs. the recorded signing hand), the trim summary and low-detection clips. *More*: re-extract the chosen categories. *Advanced*: detection threshold, trim margin, MediaPipe confidences. |
-| 3 | **Test the model** | **Test 1** (random split) and **Test 2** (leave-one-signer-out), see section 4. *Settings for this run*: canonical hand, mirror augmentation, epochs, augmentation, batch, seed. Results: PASS/FAIL, per round, recall per sign, confusion matrix, training curves, the left-hand check, and **Compare runs**. A stopped run can be **Resumed** (finished rounds are kept). |
+| 1 | **Data** | See what was recorded: signers (with their signing hand), signs, kept clips, clips per sign × signer (S1–S7, "—" = not recorded yet) and plain warnings (missing signers, re-record marks, low hand detection). **Look at a clip**: the video next to its landmark skeleton; **Reject** it with a reason (it is then left out of every test and model) or **Restore** it. **Add a dataset**: a .zip / folder (see 2.1). |
+| 2 | **Preprocess** | Choose the **categories to extract** (all, or e.g. only `greetings`). **Extract landmarks**: MediaPipe on every new kept clip of those categories (in parallel). Shows clips per category (extracted / to extract), hands per signer (left/right detected vs. the recorded signing hand), the trim summary and low-detection clips. *More*: re-extract the chosen categories. *Advanced*: detection threshold, trim margin, MediaPipe confidences. |
+| 3 | **Test the model** | **Test 1** (random split) and **Test 2** (leave-one-signer-out), see section 4. *Settings for this run*: canonical hand, mirror augmentation, epochs, augmentation, batch, seed. Results: PASS/FAIL with the failed checks, the main numbers and per round, then tabs for recall per sign, confusion matrix, training curves, the left-hand check, **Compare runs** and details. A stopped run can be **Resumed** (finished rounds are kept). |
 | 4 | **Train model** | Pick a category, or **All categories** (one model per category, trained one after another), and press **Train**: every signer's extracted clips, 15 % kept back only to know when to stop. No test run is needed. *Training settings*: canonical hand, mirror augmentation, epochs, seed, batch, augmentation; or **use the settings of a test run**. Then **Export for the app** (the HUDYAT app's model files, checked against the trained model), or tick several models and export them together. Training also remakes that category's paper results. |
-| 5 | **Live test** | Opens a camera window in the recorder's style. **Free** mode shows the top 3 guesses; **Test** mode scores a tester on target signs and saves every attempt. Set the tester's signing hand and the Hand setting (Auto / same as the tester). |
-| 6 | **Results for the paper** | **Generate figures**: 300-dpi PNG + PDF figures, tables, captions and a results summary with run IDs, plus a ZIP of everything. Figures whose data is missing are listed as "Not made yet". |
+| 5 | **Live test** | Opens a camera window in the recorder's style. **Free** mode shows the top 3 guesses; **Test** mode scores a tester on target signs and saves every attempt. Set the tester's signing hand; *Advanced* has the Hand setting (Auto / same as the tester) and, for app models, the capture. |
+| 6 | **Results for the paper** | **Generate figures**: 300-dpi PNG + PDF figures, tables, captions and a results summary with run IDs, plus a ZIP of everything, shown in tabs (Tables · Figures · Summary). Figures whose data is missing are listed as "Not made yet". |
 
 Only one long job (extract, test, training, export, live test, figures) runs at a time. A job
 keeps running if you refresh the page or close the tab; reopen the page to see its progress.
@@ -52,8 +55,8 @@ keeps running if you refresh the page or close the tab; reopen the page to see i
 
 ### 2.1 Other datasets
 
-**Data → Change or add a dataset** switches between your HAND TRACKER recordings and uploaded
-datasets. Each dataset keeps its own samples, tests and models (uploads: `work\imports\<name>\work`).
+**Dataset** in the sidebar switches between your HAND TRACKER recordings and uploaded
+datasets; **Data → Add a dataset** adds one. Each dataset keeps its own samples, tests and models (uploads: `work\imports\<name>\work`).
 To add one, upload a **.zip** or pick a **folder**. The app first shows what it found (layout,
 signers, signs, clips, problems); nothing is copied until you press **Import**. Accepted:
 
@@ -139,14 +142,19 @@ the handedness rule and the MediaPipe settings are imported from the recorder's 
 `hudyat_common.py` (Settings shows this); if it cannot be imported, the trainer's copies are used,
 and a test checks they give identical results.
 
-Each sample stores 136 values per frame (the 128 of the recorder format + each hand's raw wrist
-and size). The model input is **128 values per frame** (Left 63 + present flag, Right 63 + flag),
+Each sample stores 149 values per frame (the 128 of the recorder format + each hand's raw wrist
+and size + where each hand is against the face, recorder README 6.7). Extraction runs the MediaPipe face
+model too (`models\face_landmarker.task`, or the recorder's copy) and writes `face_detect_rate` per clip;
+clips where the face was found in < 80 % of the sign are listed in the log as retake candidates. The model
+input is **128 values per frame** (Left 63 + present flag, Right 63 + flag),
 normalized exactly like the HUDYAT app does it (`hand-relative-v1`: per hand, relative to the wrist,
 divided by the 2D wrist → middle-finger MCP length), so a model trained here sees the same numbers
-in the app. Two feature versions (*Model input* in the training settings, `--feature-version`): **v1**
-(`hand-relative-v1`, the wrist is always 0) and **v2** (`hand-relative-sequence-v1`, the format of Russel's
-trainer: v1 plus the wrist's movement since the sign started). Both come from the stored samples, so switching
-needs no new extraction; compare them with the same seed. The exact definitions and a JavaScript reference are
+in the app. Three feature versions (*Model input* in the training settings, `--feature-version`): **v1**
+(`hand-relative-v1`, the wrist is always 0), **v2** (`hand-relative-sequence-v1`, the format of Russel's
+trainer: v1 plus the wrist's movement since the sign started) and **v3** (`hand-face-location-v1`, 141
+values: v1 plus where the hand is against the face, so Father at the forehead and Mother at the chin differ).
+v3 is for Family; its export also names the face model, which the app loads only for v3 models. All
+come from the stored samples, so switching needs no new extraction; compare them with the same seed. The exact definitions and a JavaScript reference are
 in [`docs/FEATURES.md`](docs/FEATURES.md).
 
 ### 6.2 Training
@@ -166,6 +174,27 @@ the trained model's answers, for the app's model test), plus `preprocessing.json
 (the entry for the app's `catalog.json`), `verify.json` (this export's check) and a `README.txt` that
 says where each file goes. The app stores the hands at other indices than the trainer; the export
 reorders the model's first layer for that, so the app gets exactly the trained model's answers.
+
+### 6.3b Share the dataset (landmarks only)
+
+Preprocess → **Export the dataset** copies each chosen category's samples into
+`work\datasets\<category>-<dataset>-landmarks-<date>\` and a `.zip` of it. It holds:
+- the `.npy` samples
+- `dataset\metadata.csv`: signer, signing hand, sign, take and the expert review, per sample
+- `landmarks_index.csv`
+- `signs.csv`, `signers.csv`
+- `validation.csv`: the review log
+- `excluded.csv`: what was left out and why
+- `dataset.json`
+- `FEATURES.md`: what the 149 values are
+- `README.txt`
+
+No videos and no model. Only samples in the current format are included, so do **Re-extract all** first.
+
+**Open a shared dataset:** upload the `.zip` (or add the folder) on the Data page. It opens as *landmarks only*
+and goes straight to Test the model and Train model. Extracting is switched off, because there are no videos.
+It is one more entry under **Dataset** in the sidebar, with its own `work\`. The recordings dataset keeps
+working as before.
 
 ### 6.4 Live test
 
@@ -194,13 +223,14 @@ is the write-up for the app team, with the Fixed capture in JavaScript (tested a
 
 ```
 work\
-├── landmarks\<category>\<sign_id>\<signer>\<file>.npy   samples (32 frames × 136 values)
+├── landmarks\<category>\<sign_id>\<signer>\<file>.npy   samples (32 frames × 149 values)
 ├── landmarks_index.csv                                  one row per sample (trim, detection rates, status)
 ├── validation.csv                                       Reject / Restore decisions (last one counts)
 ├── experiments\<random|loso>\<category>\<run_id>\       Test 1 / Test 2 runs
 ├── models\<category>\                                   trained model: model.keras, labels.json, config.json,
 │                                                        preprocess.json, history.csv
 ├── exports\<category>-dabest-<dataset>-v1\              the export for the HUDYAT app
+├── datasets\<category>-<dataset>-landmarks-<date>\      a category's samples to share (+ .zip), section 6.3b
 ├── live_tests\<category>.csv                            every Test-mode attempt (with tester_hand)
 ├── paper\<category>\                                    figures\, tables\ (Table 6 / 7 and details), captions.md,
 │                                                        results_summary.md, paper.zip
@@ -218,18 +248,19 @@ re-extracts them all once (about 1,260 clips).
 
 ## 8. Without the app (command line)
 
-Every button runs one of these scripts (`venv\Scripts\activate` first):
+Every button runs one of these jobs (`venv\Scripts\activate` first; `--help` lists each job's options):
 
 ```
-python extract.py [--all] [--category greetings ...]
-python experiment.py --test random|loso --category colors|all [--no-canonical]
+python -m trainer.runner extract [--all] [--category greetings ...]
+python -m trainer.runner experiment --test random|loso --category colors|all [--no-canonical]
                      [--mirror-aug] [--epochs 150 --batch 32 --aug 5 --seed 42] [--resume RUN_ID]
-python train.py --category colors [greetings ...]|all [--from-run RUN_ID]   one model per category
-                 [--no-canonical] [--epochs 150 --batch 32 --aug 5 --seed 42]
-python export_model.py --category colors [greetings ...]|all              files for the HUDYAT app
-python live_test.py --category colors [--mode test --tester NAME --tester-hand left --hand auto --target red]
-                    [--recognizer app --capture fixed|app]
-python paper.py --category colors [--test1 RUN_ID] [--test2 RUN_ID]
+python -m trainer.runner train --category colors [greetings ...]|all [--from-run RUN_ID]   one model per category
+                     [--no-canonical] [--epochs 150 --batch 32 --aug 5 --seed 42]
+python -m trainer.runner export --category colors [greetings ...]|all       files for the HUDYAT app
+python -m trainer.runner dataset --category colors [greetings ...]|all      the landmark dataset (.npy) to share
+python -m trainer.runner live --category colors [--mode test --tester NAME --tester-hand left --hand auto --target red]
+                     [--recognizer app --capture fixed|app]
+python -m trainer.runner paper --category colors [--test1 RUN_ID] [--test2 RUN_ID]
 ```
 
 ---

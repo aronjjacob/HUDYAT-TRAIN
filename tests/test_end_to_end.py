@@ -62,7 +62,7 @@ def test_1_preprocess(project):
     assert (idx["format"] == ds.SAMPLE_FORMAT).all()
     for f in idx["file"][:5]:
         a = np.load(project["paths"].work / f)
-        assert a.shape == (32, 136) and a.dtype == np.float32
+        assert a.shape == (32, 149) and a.dtype == np.float32
     assert jobs.run_job("extract", extract.run)["extracted"] == 0                  # incremental
 
 

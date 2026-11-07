@@ -1,4 +1,5 @@
-"""Step 2: Preprocess: pick the categories, check the settings, extract the landmarks; then the results."""
+"""Step 2: Preprocess: one card per category with its own Extract / Re-extract / Export buttons (nothing to pick),
+the settings, and the results."""
 
 from __future__ import annotations
 
@@ -10,58 +11,105 @@ from trainer import recorder
 from trainer import settings as cfg
 from trainer.landmarks import IMAGE_EXT
 
-from . import data_source, state
-from .common import banner, job_button, job_monitor, note, page_header, pct, section, stats, table
+from . import common, data_source, state
+from .common import banner, esc, job_button, job_monitor, note, page_header, pct, plural, section, stats, table
 
 PARAM_LABELS = {"trim_margin_s": "Trim margin", "trim_min_frames": "Minimum window",
                 "min_hand_detection_confidence": "Detection", "min_hand_presence_confidence": "Presence",
                 "min_tracking_confidence": "Tracking"}
 DEFAULT_DETECT_RATE = cfg.DEFAULTS["min_hand_detect_rate"]
+TABS = ["Categories", "Check settings", "Check the results"]
 
 
 def render(snap: state.Snapshot) -> None:
-    page_header(None, "Preprocess", "Finds the hands in each clip and saves them for training.")
+    page_header(state.step_label("preprocess"), "Preprocess", "Finds the hands in each clip and saves them for training.")
     if not snap.ok:
         data_source.missing(snap)
         return
-    params = recorder.preprocess_params(snap.settings, snap.data_dir)
-    cats, cat_args = choose(snap)
-    settings(snap, params)
+    headline(snap)
+    lm_only = cfg.landmarks_only(snap.data_dir)          # an exported dataset: its samples came with it
+    t_cats, t_settings, t_results = st.tabs(TABS)
+    with t_cats:
+        categories(snap, status(snap), lm_only)
+    with t_settings:
+        if lm_only:
+            note("These samples came with the dataset; the settings they were made with are in its dataset.json.")
+        else:
+            note("The defaults are the recorder's values. Change them only if many clips are left out.")
+            settings(snap, recorder.preprocess_params(snap.settings, snap.data_dir))
+            job_button("extract", "Re-extract every category", ["--all"], None, key="pp_extract_all",
+                       kind="secondary", help="Do every clip again, e.g. after changing the settings.")
+    with t_results:
+        if snap.index.empty:
+            note("Nothing extracted yet. Extract first.")
+        else:
+            results(snap)
 
-    n_kept = sum(snap.by_cat.get(c, (0, 0))[0] for c in cats)
-    n_todo = sum(snap.by_cat.get(c, (0, 0))[1] for c in cats)
-    reason = None if cats else "Choose at least one category."
-    if not reason and not n_kept:
-        reason = "No clips in these categories."
-    c1, c2, _ = st.columns([1.3, 1.3, 2])
-    with c1:
-        job_button("extract", f"Extract ({n_todo} new clip{'s' if n_todo != 1 else ''})", cat_args,
-                   reason or (None if n_todo else "All clips are already extracted."), key="pp_extract")
-    with c2:
-        job_button("extract", f"Re-extract all ({n_kept})", ["--all", *cat_args], reason, key="pp_extract_all",
-                   kind="secondary", help="Do every clip again, e.g. after changing the settings.")
-    if snap.n_old:
-        note(f"{snap.n_old} older clip(s) will be extracted again.")
-    static = [c for c in cfg.EXCLUDED_CATEGORIES if any(s.category == c for s in snap.signs)]
-    if static:
-        with st.expander("Static A–Y test set"):
-            job_button("extract", "Extract the static A–Y test set", ["--category", *static], None,
-                       key="pp_extract_static", kind="secondary")
+
+def headline(snap: state.Snapshot) -> None:
+    """How many clips are extracted with the current settings, in one line and one bar."""
+    kept = sum(k for k, _ in snap.by_cat.values())
+    todo = sum(t for _, t in snap.by_cat.values())
+    done = kept - todo
+    common.headline(f"{done} of {kept} clips up to date",
+                    f"{len(snap.by_cat)} categories · "
+                    + ("all done" if not todo else f"{plural(todo, 'clip')} still to extract")
+                    + (f" · {plural(snap.n_old, 'older clip')} to redo" if snap.n_old else ""), done, kept)
+
+
+def status(snap: state.Snapshot) -> dict:
+    """Per category: kept clips, new (never extracted), old (old format), ready (to export), left out."""
+    u = ds.usable_samples(snap.paths, snap.data_dir, snap.settings) if not snap.index.empty else pd.DataFrame()
+    out = {}
+    for c, (kept, todo) in snap.by_cat.items():
+        uc = u[u["category"] == c] if not u.empty else u
+        if uc.empty:
+            out[c] = {"kept": kept, "new": todo, "old": 0, "ready": 0, "left": 0}
+            continue
+        ok, cur = uc["excluded_reason"].eq(""), uc["format"].eq(ds.SAMPLE_FORMAT)
+        old = int((ok & ~cur).sum())
+        out[c] = {"kept": kept, "new": max(0, todo - old), "old": old, "ready": int((ok & cur).sum()),
+                  "left": int((~ok).sum())}
+    return out
+
+
+def categories(snap: state.Snapshot, st_: dict, lm_only: bool) -> None:
+    """One card per category: its state and its own buttons. Export = the category's landmark dataset (.npy with the
+    signs, signers, hands and expert review), to share or to train on elsewhere."""
+    from trainer import dataset_export
+    for c, x in st_.items():
+        todo = x["new"] + x["old"]
+        with st.container(border=True):
+            a, b, d, e = st.columns([2.2, 3, 1.4, 1.2], vertical_alignment="center")
+            a.html(f'<div style="font-weight:600">{esc(c)}</div><div class="note">{plural(x["kept"], "clip")}</div>')
+            state_txt = ("came with the dataset" if lm_only else "up to date" if not todo else
+                         " · ".join(y for y in (f"{x['new']} new" if x["new"] else "",
+                                                f"{x['old']} in the old format" if x["old"] else "") if y))
+            b.html(f'<div class="note" style="color:{"var(--ok)" if lm_only or not todo else "var(--warn)"}">'
+                   f'{esc(state_txt)}</div>' + (f'<div class="note">{x["left"]} left out</div>' if x["left"] else ""))
+            if lm_only:
+                continue
+            with d:
+                if todo:
+                    job_button("extract", f"Extract {todo}", ["--category", c], None, key=f"pp_ex_{c}")
+                else:
+                    job_button("extract", "Re-extract", ["--all", "--category", c], None, key=f"pp_rx_{c}",
+                               kind="secondary", help="Do this category's clips again.")
+            with e:
+                job_button("dataset", "Export", ["--category", c], None if x["ready"] else "Nothing ready.",
+                           key=f"pp_dsx_{c}", kind="secondary",
+                           help="A copy of the samples (.npy) with signs, signers, hands and the expert review. "
+                                "No videos, no model. It can be opened again on the Data page to train on it.")
+            ex = dataset_export.list_exports(snap.paths, c)
+            if ex and ex[0]["zip"].exists():
+                f, g = st.columns([4.6, 1.2], vertical_alignment="center")
+                f.html(f'<div class="note">Latest export: {esc(ex[0]["name"])} · {plural(ex[0]["n_samples"], "sample")}</div>')
+                g.download_button("Download .zip", ex[0]["zip"].read_bytes(), file_name=ex[0]["zip"].name,
+                                  mime="application/zip", key=f"pp_ds_zip_{c}", use_container_width=True)
+    if lm_only:
+        return
     job_monitor("extract")
-    results(snap)
-
-
-def choose(snap: state.Snapshot) -> tuple[list[str], list[str]]:
-    """Dataset and categories. Returns (categories, extract arguments)."""
-    c1, c2 = st.columns([1, 2], vertical_alignment="top")
-    data_source.switcher("pp_ds", container=c1)
-    avail = list(snap.by_cat)
-    if not avail:
-        return [], []
-    picked = c2.multiselect("Categories", avail, default=avail, key="pp_cats",
-                            format_func=lambda c: f"{c} ({snap.by_cat[c][1]} new)" if snap.by_cat[c][1] else c)
-    args = [] if set(picked) == set(avail) else ["--category", *picked]
-    return picked, args
+    job_monitor("dataset")
 
 
 def settings(snap: state.Snapshot, params: dict) -> None:
@@ -77,10 +125,10 @@ def settings(snap: state.Snapshot, params: dict) -> None:
         thr = c1.slider("Minimum hand detection", 0.5, 1.0, thr_now, 0.05, format="%.2f", key="pp_thr",
                         help="Clips where the hand is seen in fewer frames than this are left out. "
                              f"Default {DEFAULT_DETECT_RATE:.2f}.")
-        margin = c2.number_input("Trim margin (s)", 0.0, 1.0, float(params["trim_margin_s"]), 0.05, format="%.2f",
+        margin = c2.number_input("Trim margin, seconds", 0.0, 1.0, float(params["trim_margin_s"]), 0.05, format="%.2f",
                                  key="pp_margin", help="Extra time kept before and after the hands. "
                                                        f"Default {defaults['trim_margin_s']:.2f}.")
-        minf = c3.number_input("Minimum window (frames)", 1, 32, int(params["trim_min_frames"]), 1, key="pp_minf",
+        minf = c3.number_input("Minimum window, frames", 1, 32, int(params["trim_min_frames"]), 1, key="pp_minf",
                                help=f"Shortest sign kept. Default {defaults['trim_min_frames']}.")
         c1, c2, c3 = st.columns(3)
         det = c1.number_input("Detection confidence", 0.1, 0.95, float(params["min_hand_detection_confidence"]),
@@ -125,7 +173,6 @@ def results(snap: state.Snapshot) -> None:
     thr = float(snap.settings.get("min_hand_detect_rate", DEFAULT_DETECT_RATE))
     n_low = int(usable["excluded_reason"].str.startswith("hand detection").sum())
     n_fail = int((usable["status"] == ds.STATUS_FAILED).sum())
-    section("Results")
     if photos:
         n_none = int((ok["hand_detect_rate"] < 0.5).sum())
         stats([("Photos", len(usable), ""), ("Hand found", len(ok) - n_none, "ok"),
@@ -139,15 +186,15 @@ def results(snap: state.Snapshot) -> None:
                                        det=("hand_detect_rate", "mean"), both=("both_hands_rate", "mean"))
         g = g.reset_index().rename(columns={"category": "Category"})
         share = lambda v: "—" if pd.isna(v) else f"{v:.0%}"  # noqa: E731
-        g["Sign length (frames)"] = g["win"].map(lambda v: "—" if pd.isna(v) else int(round(v)))
+        g["Sign length, frames"] = g["win"].map(lambda v: "—" if pd.isna(v) else int(round(v)))
         g["Hand seen"] = g["det"].map(share)
         g["Both hands"] = g["both"].map(share)
-        cols = ["Category", "Clips", "Sign length (frames)", "Hand seen", "Both hands"]
+        cols = ["Category", "Clips", "Sign length, frames", "Hand seen", "Both hands"]
         table(g[cols], numeric=cols[1:])
 
     low = usable[usable["excluded_reason"].str.startswith("hand detection") | (usable["status"] == ds.STATUS_FAILED)]
     if not low.empty:
-        with st.expander(f"Left out ({len(low)}): hand seen in under {thr:.0%} of frames"):
+        with st.expander(f"Left out: {plural(len(low), 'clip')} with the hand seen in under {thr:.0%} of frames"):
             show = low[["category", "sign_id", "signer", "take", "hand_detect_rate", "status"]].copy()
             show["hand_detect_rate"] = show["hand_detect_rate"].map(lambda v: f"{v:.0%}" if pd.notna(v) else "—")
             show["status"] = show["status"].map(lambda v: "failed" if v == ds.STATUS_FAILED else "low detection")
@@ -180,7 +227,7 @@ def hands_section(snap: state.Snapshot, ok: pd.DataFrame) -> None:
              "Right seen": pct(r.right_pct, 0), "Both": pct(r.both_pct, 0)} for r in per.itertuples()]
     table(pd.DataFrame(rows), numeric=["Clips", "Left seen", "Right seen", "Both"])
     if not bad.empty:
-        banner("warning", f"{len(bad)} clip(s) are signed with the other hand.", "Check them on the Data page.")
+        banner("warning", f"{plural(len(bad), 'clip')} signed with the other hand.", "Check them on the Data page.")
         with st.expander("Which clips"):
             st.dataframe(bad.rename(columns={"source_file": "clip", "hand": "signing hand"}),
                          hide_index=True, use_container_width=True)

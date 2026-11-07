@@ -44,10 +44,10 @@ def render() -> None:
         cams.append(int(cur_cam))
     c1, c2 = st.columns(2)
     cam = c1.selectbox("Camera", cams, index=cams.index(int(cur_cam)) if int(cur_cam) in cams else 0,
-                       format_func=lambda i: f"Camera {i}" + (f"  ({rec['camera_name']})" if i == rec.get("camera")
+                       format_func=lambda i: f"Camera {i}" + (f" · {rec['camera_name']}" if i == rec.get("camera")
                                                              and rec.get("camera_name") else ""), key="cam")
     be = c2.selectbox("Backend", ["msmf", "dshow"], index=0 if cur_be == "msmf" else 1, key="backend",
-                      format_func=lambda b: {"msmf": "MSMF (Media Foundation, default)", "dshow": "DirectShow"}[b])
+                      format_func=lambda b: {"msmf": "MSMF · Media Foundation, default", "dshow": "DirectShow"}[b])
     note(f"Recorder: camera {rec.get('camera', 0)}. Wrong camera or black screen? Try another number.")
 
     section("Thresholds")
@@ -60,7 +60,7 @@ def render() -> None:
     hands = ["auto", "right", "left"]
     cur_hand = s.get("default_hand") if s.get("default_hand") in hands else "auto"
     hand = st.radio("Live test: default hand of the tester", hands, index=hands.index(cur_hand), horizontal=True,
-                    key="hand", format_func=lambda h: {"auto": "Auto (detect per sign)", "right": "Right",
+                    key="hand", format_func=lambda h: {"auto": "Auto, detect per sign", "right": "Right",
                                                        "left": "Left"}[h],
                     help="Can be changed per tester, or with H in the live window.")
     changed = (cam != cur_cam or be != cur_be or det != float(s.get("min_hand_detect_rate", 0.8))
@@ -85,4 +85,4 @@ def render() -> None:
         banner("warning", "Trim and handedness rules: using the trainer's own copies.",
                "They are tested to give identical results. Choose the data-collection folder to use the recorder's file.")
     with st.expander("Details"):
-        note(f"Work folder (all outputs): {cfg.Paths(s).work}<br>Settings file: {cfg.settings_path()}")
+        note(f"Work folder with all outputs: {cfg.Paths(s).work}<br>Settings file: {cfg.settings_path()}")

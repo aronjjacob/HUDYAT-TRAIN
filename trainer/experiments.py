@@ -79,7 +79,7 @@ def clip_table(category: str, settings: dict | None = None) -> tuple[pd.DataFram
         raise ds.PlainError(f"No usable clips of {category} yet.", "Extract them on the Preprocess page.")
     old = rows[rows["format"].fillna("") != ds.SAMPLE_FORMAT]
     if not old.empty:
-        raise ds.PlainError(f"{len(old)} sample(s) of {category} were made before the new format (v2).",
+        raise ds.PlainError(f"{ds.plural(len(old), 'sample')} of {category} made before the new sample format.",
                             "Open the Preprocess page and press 'Extract landmarks' once; they are extracted again.")
     hands = ds.clip_hands(data_dir)
     from .upload import group_key
@@ -155,7 +155,7 @@ def preprocess_of(paths: cfg.Paths, files: list[str], data_dir: Path | None = No
     col = idx.set_index("file")["preprocess"] if "preprocess" in idx.columns else pd.Series(dtype=str)
     ids = {recorder.params_id(recorder.parse_params_id(str(col.get(f, "") or ""), data_dir)) for f in files}
     if len(ids) > 1:
-        raise ds.PlainError(f"These samples were made with different preprocessing settings ({', '.join(sorted(ids))}).",
+        raise ds.PlainError(f"These samples were made with different preprocessing settings: {', '.join(sorted(ids))}.",
                             "On the Preprocess page use 'More' > 'Re-extract all', then run the test again.")
     return recorder.parse_params_id(next(iter(ids)) if ids else "", data_dir)
 
@@ -259,7 +259,7 @@ class RoundCtx:
             left = (time.time() - self.started) / done * (1 - total)
             eta = f"  ·  about {max(1, round(left / 60))} min left" if left >= 60 else "  ·  less than a minute left"
         who = "all signers" if self.name == "all" else f"test signer {self.name}"
-        self.ctx.progress(total, f"Round {self.i + 1} / {self.n} ({who}): {text}{eta}", round=self.name, **extra)
+        self.ctx.progress(total, f"Round {self.i + 1} / {self.n} · {who}: {text}{eta}", round=self.name, **extra)
 
     def log(self, msg: str) -> None:
         self.ctx.log(msg)
@@ -343,8 +343,8 @@ def run(ctx, test: str | None = None, category: str | None = None, opts: dict | 
         _json(d / "state.json", {"state": "stopped", "t": time.time()})
         raise
     m, sd = results["summary"]["accuracy"]["mean"], results["summary"]["accuracy"]["sd"]
-    msg = (f"{SHORT[test]} on {category} (features v{o['feature_version']}) finished: accuracy {m:.1%}" + (f" ± {sd:.1%}" if sd is not None else "")
-           + f" ({'PASS' if results['pass'] else 'FAIL'}).")
+    msg = (f"{SHORT[test]} on {category}, features v{o['feature_version']}: {'PASS' if results['pass'] else 'FAIL'}, "
+           f"accuracy {m:.1%}" + (f" ± {sd:.1%}" if sd is not None else "") + ".")
     ctx.log(msg)
     return {"message": msg, "run_id": conf["run_id"], "dir": str(d)}
 

@@ -16,6 +16,10 @@ The app keeps a frame's hands at other indices than the trainer (Left 0-62, Righ
 of Left 0-62 + flag 63, Right 64-126 + flag 127). The model's first layer is the only one that sees those indices,
 so its kernel rows are reordered here; the exported model then gives exactly the trained model's answers on the
 app's frames. Nothing else in the network changes.
+
+Feature v3 (hand-face-location-v1) adds 13 values after the 128, in the same order in both: Left wrist, thumb tip,
+index tip (x, y), the same for Right, then the face flag; measured against the face (README 6.7). Its export also
+names the face model (preprocessing.face, catalog faceUrl / faceSha256).
 """
 
 from __future__ import annotations
@@ -32,14 +36,18 @@ import numpy as np
 
 from . import dataset as ds
 from . import settings as cfg
-from .features import VERSIONS, normalization, require_app_features
+from .features import APP_VERSIONS, FACE_CHIN, FACE_FOREHEAD, FACE_NOSE, LOC_DIM, LOC_POINTS, VERSIONS, \
+    feature_dim, normalization, require_app_features
 from .landmarks import FRAME_DIM, N_FRAMES
 
 FORMAT = "fsl-conv1d-bilstm-v1"
 # app index j holds trainer index APP_ORDER[j]
 APP_ORDER = np.r_[np.arange(0, 63), np.arange(64, 127), 63, 127]
+APP_ORDER_V3 = np.r_[APP_ORDER, np.arange(FRAME_DIM, FRAME_DIM + LOC_DIM)]     # the location values stay in place
 HAND_TASK_URL = ("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/"
                  "hand_landmarker.task")
+FACE_TASK_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/"
+                 "face_landmarker.task")
 PARITY_TOLERANCE = 2e-4           # what the app's category-model.test.mjs allows
 # Feature v2 is computed on the 32 resampled frames, like the stored training samples; Russel's trainer computes it on
 # every camera frame and resamples after. The wrist path can start up to one 32-frame step apart, so the export says.
@@ -52,11 +60,25 @@ COORDINATES = {
        "valid frame of the clip, divided by the median of that length over the clip; a hand whose length is ~0 is "
        "absent",
 }
+COORDINATES[3] = COORDINATES[1] + "; then the 13 values of preprocessing.face"
+LOCATION = ("per hand (Left, then Right): wrist, thumb tip and index tip as (x, y) minus the nose (face landmark 1), "
+            "x multiplied by width / height first, divided by the 2D forehead (10) to chin (152) length; then the "
+            "face flag. A hand that is absent (or whose palm length is ~0), or a frame without a face, gives zeros")
+
+
+def app_order(width: int) -> np.ndarray:
+    """The app's index order for a model input of `width` values (128, or 141 for feature v3)."""
+    if width == FRAME_DIM:
+        return APP_ORDER
+    if width == FRAME_DIM + LOC_DIM:
+        return APP_ORDER_V3
+    raise ValueError(f"no app layout for {width} values per frame")
 
 
 def to_app_layout(x: np.ndarray) -> np.ndarray:
-    """Trainer frames (..., 128) -> the app's frame layout."""
-    return np.asarray(x)[..., APP_ORDER]
+    """Trainer frames (..., 128 or 141) -> the app's frame layout."""
+    x = np.asarray(x)
+    return x[..., app_order(x.shape[-1])]
 
 
 def model_export_name(paths: cfg.Paths, category: str) -> str:
@@ -77,7 +99,7 @@ def app_weights(model) -> list[np.ndarray]:
     for layer in model.layers:
         ws = [np.asarray(w, dtype=np.float32) for w in layer.get_weights()]
         if layer.name == model.layers[0].name:
-            ws[0] = ws[0][:, APP_ORDER, :]
+            ws[0] = ws[0][:, app_order(ws[0].shape[1]), :]
         out += ws
     return out
 
@@ -88,9 +110,25 @@ def preprocessing_block(pre: dict, settings: dict) -> dict:
     import mediapipe
     task = cfg.MODEL_PATH
     v = int(pre.get("feature_version", 1))
+    layout = ["left_xyz_landmarks_0_to_20", "right_xyz_landmarks_0_to_20", "left_present", "right_present"]
+    face = {}
+    if v == 3:
+        from .landmarks import face_model_path
+        ftask = face_model_path(cfg.data_dir(settings))
+        layout += ["left_location_wrist_thumb_tip_index_tip_xy", "right_location_wrist_thumb_tip_index_tip_xy",
+                   "face_present"]
+        face = {"face": {"backend": "MediaPipe FaceLandmarker", "num_faces": 1, "running_mode": "VIDEO",
+                         "model_sha256": hashlib.sha256(ftask.read_bytes()).hexdigest(), "model_url": FACE_TASK_URL,
+                         "nose": FACE_NOSE, "forehead": FACE_FOREHEAD, "chin": FACE_CHIN,
+                         "hand_points": list(LOC_POINTS), "values": LOCATION,
+                         "interpolation": "a hand's location values linear only when the hand and the face are in "
+                                          "both frames, else from the nearest frame; the face flag from the nearest "
+                                          "frame",
+                         "mirror": "a left-handed signer: location x negated, Left and Right location swapped, the "
+                                   "face flag stays"}}
     return {
-        "frames": N_FRAMES, "features": FRAME_DIM,
-        "layout": ["left_xyz_landmarks_0_to_20", "right_xyz_landmarks_0_to_20", "left_present", "right_present"],
+        "frames": N_FRAMES, "features": feature_dim(v),
+        "layout": layout,
         "normalization": normalization(v), "coordinates": COORDINATES[v],
         **({"wrist_path": WRIST_PATH} if v == 2 else {}),
         "interpolation": "linear coordinates, nearest binary flags, absent coordinates zeroed",
@@ -108,6 +146,7 @@ def preprocessing_block(pre: dict, settings: dict) -> dict:
         "confidence_threshold": pre.get("confidence_threshold", settings.get("confidence_threshold")),
         "trainer": {"feature_version": v, "model_run_id": pre.get("model_run_id"),
                     "from_experiment": pre.get("from_experiment")},
+        **face,
     }
 
 
@@ -196,7 +235,8 @@ def export_category(ctx, category: str, n_check: int = 8) -> dict:
     conf = load_config(paths, category) or {}
     pre_p = mdir / "preprocess.json"
     require_app_features(conf, f"The model of '{category}'", "Train the model again on the Train model page, then export.")
-    if not pre_p.exists() or int(conf.get("feature_version", 0)) not in VERSIONS or conf.get("input_shape") != [N_FRAMES, FRAME_DIM]:
+    v = int(conf.get("feature_version", 0))
+    if not pre_p.exists() or v not in APP_VERSIONS or conf.get("input_shape") != [N_FRAMES, feature_dim(v)]:
         raise ds.PlainError(f"The model of '{category}' was not trained with the app's features.",
                             "Train the model again on the Train model page, then export.")
     pre = json.loads(pre_p.read_text(encoding="utf-8"))
@@ -212,14 +252,14 @@ def export_category(ctx, category: str, n_check: int = 8) -> dict:
     wsha = hashlib.sha256(blob).hexdigest()
     version = wsha[:16]
     prep = preprocessing_block(pre, s)
-    meta = {"format": FORMAT, "category": category, "version": version, "inputShape": [N_FRAMES, FRAME_DIM],
+    meta = {"format": FORMAT, "category": category, "version": version, "inputShape": [N_FRAMES, feature_dim(v)],
             "classes": labels, "preprocessing": prep, "weights": specs, "weightBytes": len(blob),
             "weightSha256": wsha}
 
     X = _check_clips(paths, mdir, conf, labels, n_check)
     real = X is not None
     if not real:
-        X = np.random.default_rng(0).normal(size=(n_check, N_FRAMES, FRAME_DIM)).astype(np.float32)
+        X = np.random.default_rng(0).normal(size=(n_check, N_FRAMES, feature_dim(v))).astype(np.float32)
     keras_p = model.predict(X, verbose=0)
 
     name = export_name(paths, category, int(conf["feature_version"]))
@@ -248,6 +288,10 @@ def export_category(ctx, category: str, n_check: int = 8) -> dict:
              "modelSha256": hashlib.sha256(model_bytes).hexdigest(), "weightsSha256": wsha,
              "bytes": len(model_bytes) + len(blob), "handUrl": f"./shared/{task_sha}.task", "handSha256": task_sha,
              "handBytes": task.stat().st_size, "classes": len(labels)}
+    if v == 3:
+        from .landmarks import face_model_path
+        ftask, fsha = face_model_path(cfg.data_dir(s)), prep["face"]["model_sha256"]
+        entry.update({"faceUrl": f"./shared/{fsha}.task", "faceSha256": fsha, "faceBytes": ftask.stat().st_size})
     (out / "catalog_entry.json").write_text(json.dumps(entry, indent=2), encoding="utf-8")
     check = {"category": category, "date": datetime.now().isoformat(timespec="seconds"), "export_name": name,
              "version": version, "n_samples": len(X), "real_clips": real, "max_abs_diff": max_diff,
@@ -261,6 +305,8 @@ def export_category(ctx, category: str, n_check: int = 8) -> dict:
         f"   HUDYAT/server/model-assets/models/{category}/{version}/\n"
         f"2. In HUDYAT/server/model-assets/catalog.json, replace the entry with \"id\": \"{category}\" by the one in\n"
         f"   catalog_entry.json (the hand detector in shared/ is the same file the app already has).\n"
+        + (f"   This model also needs the face detector: copy face_landmarker.task to\n"
+           f"   HUDYAT/server/model-assets/shared/{entry['faceSha256']}.task\n" if v == 3 else "") +
         f"3. In HUDYAT/server run: npm run models:register\n", encoding="utf-8")
     ctx.log(f"[{category}] exported to {out} (version {version}); check: max diff {max_diff:.2e}, "
             f"same top-1 {same_top1:.0%} -> {'OK' if ok else 'MISMATCH'}")
@@ -275,8 +321,48 @@ def run(ctx, categories: list[str]) -> dict:
     for i, c in enumerate(categories):
         ctx.progress(i / len(categories), f"Exporting {c}")
         names.append(export_category(ctx, c)["export_name"])
-    return {"message": f"Exported {len(categories)} model(s) for the HUDYAT app ({', '.join(names)}); "
-                       "predictions match the trained model.", "exports": names}
+    return {"message": f"Exported {ds.plural(len(categories), 'model')} for the HUDYAT app: {', '.join(names)}. "
+                       "Predictions match the trained model.", "exports": names}
+
+
+def list_exports(paths: cfg.Paths, category: str) -> list[dict]:
+    """Every app export of `category` (one folder per feature version), newest first, with what the Live test shows:
+    name, feature_version, version (the weights' hash), model_run_id, from_run, date, and current (= the trainer's
+    final model now)."""
+    from .features import version_of
+    from .train import load_config
+    current = (load_config(paths, category) or {}).get("model_run_id")
+    found = []
+    for d in paths.exports.iterdir() if paths.exports.exists() else []:
+        model, verify = d / "model.json", d / "verify.json"
+        if not (model.exists() and verify.exists()):
+            continue
+        try:
+            meta = json.loads(model.read_text(encoding="utf-8"))
+            check = json.loads(verify.read_text(encoding="utf-8"))
+            fv = version_of(meta["preprocessing"]["normalization"])
+        except (OSError, ValueError, KeyError):
+            continue
+        if meta.get("category") != category:
+            continue
+        trainer = meta["preprocessing"].get("trainer") or {}
+        found.append({"name": d.name, "feature_version": fv, "version": meta["version"], "classes": meta["classes"],
+                      "model_run_id": trainer.get("model_run_id") or check.get("model_run_id"),
+                      "from_run": trainer.get("from_experiment"), "date": check.get("date", ""),
+                      "current": bool(current) and trainer.get("model_run_id") == current,
+                      "_order": verify.stat().st_mtime_ns})
+    found.sort(key=lambda e: e.pop("_order"), reverse=True)
+    return found
+
+
+def export_dir(paths: cfg.Paths, category: str, name: str | None) -> Path:
+    """The folder of the export `name` of `category` (None: the export of the trainer's current model)."""
+    if name is None:
+        name = model_export_name(paths, category)
+    if name not in {e["name"] for e in list_exports(paths, category)}:
+        raise ds.PlainError(f"No app export '{name}' of '{category}'.",
+                            "Export the model on the Train model page, then pick it on the Live test page.")
+    return paths.exports / name
 
 
 def last_export(paths: cfg.Paths, category: str) -> dict | None:

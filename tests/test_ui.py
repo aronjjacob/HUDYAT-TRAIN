@@ -104,6 +104,11 @@ def click(pg, name):
     settle(pg, 800)
 
 
+def tab(pg, name):
+    pg.get_by_role("tab", name=name, exact=True).click()
+    settle(pg, 600)
+
+
 def wait_job(pg, app, where, expect="success"):
     """Wait until no job is running (sidebar) and the page shows the job's result banner."""
     t0 = time.time()
@@ -150,7 +155,9 @@ def test_pages_open_before_anything_ran(page, app):
     page.wait_for_timeout(1000)
     assert page.locator('[data-testid="stSidebar"]').get_attribute("aria-expanded") == "true"
     side = page.locator('[data-testid="stSidebar"]').inner_text()
-    assert "Next:" not in side and "locked" not in side and "1. Data" not in side   # a plain menu, no order
+    # the usual order, numbered, with the next step named; nothing is locked
+    assert "01" in side and "Data" in side and "06" in side and "Results for the paper" in side
+    assert "Next:" in side and "locked" not in side
     assert "Train model" in side
     open_page(page, app, "test")
     assert page.get_by_text("No landmarks yet.").count() == 1                      # says what it needs; still opens
@@ -160,18 +167,26 @@ def test_pages_open_before_anything_ran(page, app):
 
 def test_preprocess(page, app):
     open_page(page, app, "preprocess")
-    assert page.get_by_text("Categories", exact=True).count() == 1
-    click(page, r"^Extract \(\d+ new clips?\)")
+    assert page.get_by_role("tab", name="Categories", exact=True).get_attribute("aria-selected") == "true"
+    click(page, r"^Extract \d+$")                                              # the category card's own button
     msg = wait_job(page, app, "preprocess")
     assert "Extracted" in msg
     open_page(page, app, "preprocess")
-    assert page.get_by_role("button", name=re.compile(r"^Extract \(0 new clips\)")).is_disabled()
+    assert page.get_by_role("button", name=re.compile(r"^Extract \d+$")).count() == 0     # nothing left to extract
+    assert page.get_by_role("button", name="Re-extract", exact=True).count() >= 1
+    click(page, "^Export$")
+    assert "Exported" in wait_job(page, app, "dataset export")
+    assert list((app["root"] / "work" / "datasets").glob("*.zip"))
+    open_page(page, app, "preprocess")
+    tab(page, "Check the results")
     assert page.get_by_text("Hands per signer").count() == 1
     shoot(page, "2_preprocess")
 
 
 def test_data_viewer_reject_and_restore(page, app):
     open_page(page, app, "")
+    page.get_by_role("tab", name="Review clips").click()
+    settle(page)
     page.get_by_label("Reason").fill("UI test rejection")
     page.get_by_label("Reason").press("Enter")
     settle(page)
@@ -215,11 +230,12 @@ def train_quickly(pg):
 
 def test_final_model_and_export(page, app):
     open_page(page, app, "final")
-    assert page.get_by_text("Use the settings of a test run").count() == 1
     train_quickly(page)
-    click(page, "^Train model$")
+    assert page.get_by_text("Use the settings of a test run").count() == 1        # inside Training settings
+    click(page, r"^Train model · v1$")
     wait_job(page, app, "train model")
     open_page(page, app, "final")
+    tab(page, "Export for the app")
     click(page, "^Export for the app$")
     wait_job(page, app, "export")
     open_page(page, app, "final")
@@ -240,7 +256,7 @@ def test_paper(page, app):
     click(page, "^Generate figures$")
     wait_job(page, app, "paper")
     open_page(page, app, "paper")
-    assert page.get_by_role("button", name="Download everything (.zip)").count() == 1
+    assert page.get_by_role("button", name="Download everything as .zip").count() == 1
     assert page.get_by_text("Figure 1", exact=False).count() >= 1
     shoot(page, "6_paper")
 

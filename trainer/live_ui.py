@@ -490,6 +490,21 @@ FINGERTIPS = {4, 8, 12, 16, 20}
 _LM_COLOR = [bgr(HAND_COLOR)] * 21               # colour of each of the 21 landmarks
 
 
+FACE_POINTS = (1, 10, 152)                         # nose, forehead, chin: the face location reference (README 6.7)
+
+
+def draw_face_points(canvas: np.ndarray, face: np.ndarray | None, rect: VideoRect, mirrored: bool = True) -> None:
+    """The three face landmarks feature v3 measures the hands against (white dots), so the tester sees the face
+    was found. face: (N,3) UNMIRRORED normalized landmarks, or None."""
+    if face is None or len(face) <= max(FACE_POINTS):
+        return
+    for i in FACE_POINTS:
+        x = 1.0 - float(face[i, 0]) if mirrored else float(face[i, 0])
+        p = (int(rect.x + x * rect.w), int(rect.y + float(face[i, 1]) * rect.h))
+        cv2.circle(canvas, p, 6, (0, 0, 0), -1, cv2.LINE_AA)
+        cv2.circle(canvas, p, 4, (255, 255, 255), -1, cv2.LINE_AA)
+
+
 def draw_hands(canvas: np.ndarray, hands: list, rect: VideoRect,
                mirrored: bool = True, glow: bool = True, labels: bool = True) -> None:
     """Hand skeletons: glowing red dots + thin red lines (same colour for both hands).

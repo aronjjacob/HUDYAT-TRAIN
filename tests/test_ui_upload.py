@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from test_ui import assert_clean, click, free_port, open_page, set_number, settle, shoot, train_quickly, wait_job
+from test_ui import assert_clean, click, free_port, open_page, set_number, settle, shoot, tab, train_quickly, wait_job
 from trainer.settings import PROJECT_DIR
 
 PHOTOS = Path.home() / "Downloads" / "alphabet-static" / "Collated"
@@ -63,14 +63,14 @@ def pg(upapp):
 
 def test_scan_then_import_zip(pg, upapp):
     open_page(pg, upapp, "")
-    add = pg.get_by_text("Change or add a dataset (upload a .zip or a folder)")
+    add = pg.get_by_role("tab", name="Add or combine datasets")
     if add.count():                                   # a dataset is already in use (recordings found)
         add.click()
         settle(pg, 600)
     pg.locator('[data-testid="stFileUploaderDropzoneInput"]').first.set_input_files(str(upapp["zip"]))
     settle(pg, 3000)
     assert_clean(pg, upapp, "scan")
-    assert pg.get_by_text("none (photos)").count() == 1          # the scan shows what was found first
+    assert pg.get_by_text("none, photos").count() == 1          # the scan shows what was found first
     assert not (upapp["root"] / "work" / "imports" / "alphabet_mini").exists()   # nothing copied yet
     shoot(pg, "upload_1_scan")
     click(pg, "^Import$")
@@ -85,7 +85,7 @@ def test_scan_then_import_zip(pg, upapp):
 
 def test_preprocess_and_test_1_only(pg, upapp):
     open_page(pg, upapp, "preprocess")
-    click(pg, r"^Extract \(90 new clips\)")
+    click(pg, r"^Extract 90$")
     assert "Extracted" in wait_job(pg, upapp, "preprocess")
     open_page(pg, upapp, "test")
     assert pg.get_by_role("button", name="Run Test 2", exact=True).is_disabled()
@@ -105,9 +105,10 @@ def test_preprocess_and_test_1_only(pg, upapp):
 def test_final_model_and_export(pg, upapp):
     open_page(pg, upapp, "final")
     train_quickly(pg)
-    click(pg, "^Train model$")
+    click(pg, r"^Train model · v1$")
     wait_job(pg, upapp, "train model")
     open_page(pg, upapp, "final")
+    tab(pg, "Export for the app")
     click(pg, "^Export for the app$")
     wait_job(pg, upapp, "export")
     open_page(pg, upapp, "final")

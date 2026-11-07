@@ -2,10 +2,10 @@
 so every step can also run without the UI:
 
   python extract.py [--all] [--category C ...]
-  python experiment.py --test random|loso --category C|all [--feature-version 1|2] [--no-canonical] [--mirror-aug]
+  python experiment.py --test random|loso --category C|all [--feature-version 1|2|3] [--no-canonical] [--mirror-aug]
                        [--epochs 150 --batch 32 --aug 5 --seed 42]
   python experiment.py --resume RUN_ID
-  python train.py --category C [C ...]|all [--from-run RUN_ID] [--feature-version 1|2] [--no-canonical]
+  python train.py --category C [C ...]|all [--from-run RUN_ID] [--feature-version 1|2|3] [--no-canonical]
                   [--epochs 150 ...]                                     (one model per category)
   python export_model.py --category C [C ...]|all          (the HUDYAT app's model files)
   python paper.py --category C                                         (figures + tables for the paper)
@@ -30,7 +30,7 @@ def _categories(arg: list[str] | None, trained_only: bool = False) -> list[str]:
     else:
         d = cfg.data_dir()
         if d is None:
-            raise ds.PlainError("No dataset chosen yet.", "Choose it on the Dataset page (a folder or a .zip upload).")
+            raise ds.PlainError("No dataset chosen yet.", "Choose it under Dataset in the sidebar, or add a folder or a .zip on the Data page.")
         avail = ds.model_categories(ds.load_signs(d))
     if not arg or arg == ["all"]:
         if not avail:
@@ -50,7 +50,7 @@ def main(job: str, argv: list[str] | None = None) -> int:
     elif job == "experiment":
         p.add_argument("--test", choices=["random", "loso"])
         p.add_argument("--category", nargs="+", help="one or more categories, or all")
-        p.add_argument("--feature-version", type=int, choices=[1, 2], help="model input: 1 = hand-relative-v1 (wrist always 0), 2 = hand-relative-sequence-v1 (+ the wrist's movement)")
+        p.add_argument("--feature-version", type=int, choices=[1, 2, 3], help="model input: 1 = hand-relative-v1 (wrist always 0), 2 = hand-relative-sequence-v1 (+ the wrist's movement), 3 = hand-face-location-v1 (v1 + where the hand is against the face; for Family; the app runs a face model for it)")
         p.add_argument("--no-canonical", action="store_true", help="do not mirror left-handed clips")
         p.add_argument("--mirror-aug", action="store_true", help="mirror a share of the training clips")
         p.add_argument("--mirror-share", type=float)
@@ -64,7 +64,7 @@ def main(job: str, argv: list[str] | None = None) -> int:
     elif job == "train":
         p.add_argument("--category", nargs="+", required=True, help="one or more categories, or all")
         p.add_argument("--from-run", help="use the settings of this test run")
-        p.add_argument("--feature-version", type=int, choices=[1, 2], help="model input: 1 = hand-relative-v1 (wrist always 0), 2 = hand-relative-sequence-v1 (+ the wrist's movement)")
+        p.add_argument("--feature-version", type=int, choices=[1, 2, 3], help="model input: 1 = hand-relative-v1 (wrist always 0), 2 = hand-relative-sequence-v1 (+ the wrist's movement), 3 = hand-face-location-v1 (v1 + where the hand is against the face; for Family; the app runs a face model for it)")
         p.add_argument("--no-canonical", action="store_true", help="do not mirror left-handed clips")
         p.add_argument("--mirror-aug", action="store_true", help="mirror a share of the training clips")
         p.add_argument("--mirror-share", type=float)
@@ -74,6 +74,8 @@ def main(job: str, argv: list[str] | None = None) -> int:
         p.add_argument("--seed", type=int)
     elif job == "export":
         p.add_argument("--category", nargs="+", required=True)
+    elif job == "dataset":
+        p.add_argument("--category", nargs="+", required=True, help="one or more categories, or all")
     elif job == "paper":
         p.add_argument("--category", required=True)
         p.add_argument("--test1", help="run ID of the Test 1 run to use (default: chosen automatically)")
@@ -87,6 +89,7 @@ def main(job: str, argv: list[str] | None = None) -> int:
                        help="the trainer's model, or the HUDYAT app's exported model files")
         p.add_argument("--capture", choices=["fixed", "app"], default="fixed",
                        help="app recognizer: the recommended sign window (fixed) or the app's 2-second clip (app)")
+        p.add_argument("--export", help="app recognizer: the export folder to run (default: the current model's)")
         p.add_argument("--hand", choices=["right", "left", "auto"], help="hand setting (default: Settings)")
         p.add_argument("--screenshot", help=argparse.SUPPRESS)     # hidden: save the screens for the docs
         p.add_argument("--target", default="")
@@ -138,6 +141,9 @@ def main(job: str, argv: list[str] | None = None) -> int:
         elif job == "paper":
             from . import paper
             r = jobs.run_job("paper", paper.run, a.category, test1=a.test1, test2=a.test2)
+        elif job == "dataset":
+            from . import dataset_export
+            r = jobs.run_job("dataset", dataset_export.run, _categories(a.category))
         elif job == "export":
             from . import app_export
             r = jobs.run_job("export", app_export.run, _categories(a.category, trained_only=True))
@@ -146,7 +152,8 @@ def main(job: str, argv: list[str] | None = None) -> int:
             r = jobs.run_job("live", live_window.run, a.category, mode=a.mode, tester=a.tester,
                              tester_hand=a.tester_hand, target=a.target, trials=a.trials, hand=a.hand,
                              camera=a.camera, backend=a.backend, video=a.video, headless=a.headless,
-                             screenshot=a.screenshot, recognizer=a.recognizer, capture=a.capture)
+                             screenshot=a.screenshot, recognizer=a.recognizer, capture=a.capture,
+                             export=a.export)
     except PlainError as e:
         jobs.fail_before_start(job, e)
         print(f"\nERROR: {e.message}\n{e.hint}", file=sys.stderr)

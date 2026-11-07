@@ -6,12 +6,14 @@ and how left-handed users are handled.
 
 The model input is exactly what the HUDYAT app gives its models (`client/src/features/fsl-recognition/normalize.ts`),
 in one of two feature versions: **v1** `"hand-relative-v1"` (section 2) or **v2** `"hand-relative-sequence-v1"`
-(section 2b, the format of Russel's trainer), so a model trained here gets the same numbers in the app. Every model has a `preprocess.json`; its `handedness` field says whether the frames are mirrored first. `tests/test_features.py` runs the JavaScript at the end of
+(section 2b, the format of Russel's trainer), so a model trained here gets the same numbers in the app. A third,
+**v3** `"hand-face-location-v1"` (section 2c), adds where the hand is against the face; used for Family. The app
+runs its face model only for v3 models (the export names it: `preprocessing.face`, catalog `faceUrl`). Every model has a `preprocess.json`; its `handedness` field says whether the frames are mirrored first. `tests/test_features.py` runs the JavaScript at the end of
 this file and checks that it gives the same numbers as the trainer.
 
 ---
 
-## 1. The stored frame: 136 values ("rich")
+## 1. The stored frame: 149 values ("rich")
 
 | Index | Content |
 |---|---|
@@ -20,13 +22,19 @@ this file and checks that it gives the same numbers as the trainer.
 | 131 – 133 | **Right wrist, raw** (same) |
 | 134 | **Left hand size**: the 3D distance landmark 0 → landmark 9 in the same coordinates (the divisor of 6.3) |
 | 135 | **Right hand size** |
+| 136 – 141 | **Left hand location against the face** (README 6.7): wrist, thumb tip, index tip as `(x, y)` from the nose, in face sizes |
+| 142 – 147 | **Right hand location** (same) |
+| 148 | **Face present flag** (`1.0` / `0.0`) |
 
-- A missing hand: its wrist and size are 0, like its 63 values and its flag.
+- A missing hand: its wrist and size are 0, like its 63 values and its flag, and its 6 location values are 0.
+- No face found (MediaPipe FaceLandmarker, `numFaces: 1`, VIDEO mode, on the same unmirrored frame): all 13
+  location values are 0. The math is exactly README 6.7 (nose = face landmark 1, forehead = 10, chin = 152).
 - The hand in each slot is the same one 6.2 chose (by label; a shared label goes to the higher score).
 - **Sign window (6.4)** is unchanged.
 - **Resampling to 32 frames (6.5)** treats a hand's 4 extra values like its 63 values: they are
   interpolated when that hand is present in both neighbouring frames, otherwise copied from the
-  nearest frame.
+  nearest frame. A hand's 6 location values are interpolated only when that hand **and the face** are
+  present in both neighbouring frames (README 6.5); the face flag is copied from the nearest frame.
 
 Samples are stored **as recorded**. A left-handed signer's sample is not flipped when stored (README 6.1).
 
@@ -65,17 +73,26 @@ where the hand appeared). So a trainer v2 export says `"wrist_path": "after resa
 `preprocessing`, and the app must convert after resampling for it (`tests/test_features.py` measures the
 difference). Mirroring commutes with v2 (section 3), so the order of mirror and v2 does not matter.
 
+## 2c. Feature v3 ("hand-face-location-v1", where the hand is)
+
+v1 and v2 put every hand at the same place, so two signs with the same hand shape made at different places
+(Father at the forehead, Mother at the chin) give the same numbers. v3 is **v1 (128 values) followed by the 13
+location values 136–148** of the stored frame: **141 values**, the frame of README 6.2. A hand that v1 counts as
+absent gets 6 location zeros.
+
 ## 3. Mirroring (a left-handed version of a sample)
 
-On either layout (128 or 136 values per frame):
+On any layout (128, 141 or 149 values per frame):
 
 1. Negate every **x**: the 21 x values of each hand (indices `0, 3, …, 60` and `64, 67, …, 124`), and
-   the x of the raw wrists / movements (128 and 131).
-2. **Swap the Left and Right parts**: values 0–63 ↔ 64–127 (the flags move with their hand), and in the
-   136 layout 128–130 ↔ 131–133 and 134 ↔ 135.
+   the x of the raw wrists / movements (128 and 131), and the x of the location points (149 layout:
+   136, 138, 140, 142, 144, 146; v3 input: 128, 130, 132, 134, 136, 138).
+2. **Swap the Left and Right parts**: values 0–63 ↔ 64–127 (the flags move with their hand), in the
+   149 layout 128–130 ↔ 131–133, 134 ↔ 135 and 136–141 ↔ 142–147, in the v3 input 128–133 ↔ 134–139.
+   The face flag stays.
 
 Mirroring twice gives back the original. The raw wrist positions are only ever used as differences, so
-negating x is the mirror image.
+negating x is the mirror image; the location points are measured from the nose, so negating their x is too.
 
 ## 4. The dominant hand (canonical form)
 
@@ -83,11 +100,11 @@ The models are trained on **right-dominant** signing. A left-handed person signs
 before the model sees a sign:
 
 ```
-if the user's hand is "left": frames = mirror(frames)        // on the 32 x 136 window, before the model input
+if the user's hand is "left": frames = mirror(frames)        // on the 32 x 149 window, before the model input
 ```
 
 The hand comes from the app's **Hand** setting: Right, Left or **Auto**. Auto decides per sign window
-(the 32 resampled 136-value frames):
+(the 32 resampled 149-value frames):
 
 1. No hand in any frame → right.
 2. If more than half of the frames that have a hand have **exactly one** hand, the dominant hand is the
@@ -102,10 +119,11 @@ The hand comes from the app's **Hand** setting: Right, Left or **Auto**. Auto de
 ## 5. Order of the steps in the browser app
 
 ```
-per video frame:  MediaPipe (6.1)  →  136-value frame (section 1)
+per video frame:  MediaPipe hands + face (6.1, 6.7)  →  149-value frame (section 1)
 per sign window:  6.6 window  →  6.4 trim  →  resample to 32 (section 1 rule)
                   →  if canonical: hand = setting or autoHand(window); if hand is left: mirror
-                  →  modelInput(window)  (section 2; v2: modelInputSequence(window), section 2b)
+                  →  modelInput(window)  (section 2; v2: modelInputSequence(window), section 2b;
+                                          v3: modelInputLocation(window), section 2c)
                   →  model
 ```
 
@@ -126,14 +144,15 @@ function normalizeHand(lm, W, H) {                 // README 6.3
   return s > 1e-6 ? out.map(v => v / s) : out;
 }
 
-// hands = [{label: "Left"|"Right", score, landmarks: 21 points}] as MediaPipe returns them (unmirrored frame).
-function frameVectorRich(hands, W, H) {
+// hands = [{label: "Left"|"Right", score, landmarks: 21 points}] as MediaPipe returns them (unmirrored frame);
+// face = the FaceLandmarker's 478 points, or null when no face was found.
+function frameVectorRich(hands, W, H, face = null) {
   const best = {};
   for (const h of hands) {
     if (h.label !== "Left" && h.label !== "Right") continue;
     if (!best[h.label] || h.score > best[h.label].score) best[h.label] = h;
   }
-  const v = new Array(136).fill(0);
+  const v = new Array(149).fill(0);
   const a = W / H;
   [["Left", 0, 63, 128, 134], ["Right", 64, 127, 131, 135]].forEach(([label, off, flag, wr, sc]) => {
     const h = best[label];
@@ -144,14 +163,30 @@ function frameVectorRich(hands, W, H) {
     v[wr] = p0[0] * a; v[wr + 1] = p0[1]; v[wr + 2] = p0[2] * a;
     v[sc] = Math.hypot((p9[0] - p0[0]) * a, p9[1] - p0[1], (p9[2] - p0[2]) * a);
   });
+  if (!face) return v;                            // README 6.7: location against the face
+  const P = i => { const [x, y] = XYZ(face[i]); return [x * a, y]; };
+  const [N, F, C] = [P(1), P(10), P(152)];
+  const s = Math.hypot(F[0] - C[0], F[1] - C[1]);
+  if (s < 1e-6) return v;
+  ["Left", "Right"].forEach((label, h) => {
+    if (!best[label]) return;
+    [0, 4, 8].forEach((k, j) => {
+      const [x, y] = XYZ(best[label].landmarks[k]);
+      v[136 + h * 6 + j * 2] = (x * a - N[0]) / s;
+      v[136 + h * 6 + j * 2 + 1] = (y - N[1]) / s;
+    });
+  });
+  v[148] = 1;
   return v;
 }
 
 const range = (a, b) => Array.from({length: b - a}, (_, i) => a + i);
 function slots(width) {                           // [value indices, flags that must be present, flag to copy]
   const left = range(0, 63), right = range(64, 127);
-  if (width === 136) { left.push(128, 129, 130, 134); right.push(131, 132, 133, 135); }
-  return [[left, [63], 63], [right, [127], 127]];
+  if (width !== 149) return [[left, [63], 63], [right, [127], 127]];
+  left.push(128, 129, 130, 134); right.push(131, 132, 133, 135);
+  return [[left, [63], 63], [right, [127], 127],
+          [range(136, 142), [63, 148], null], [range(142, 148), [127, 148], null], [[], [], 148]];
 }
 
 function resampleRich(frames, n = 32) {           // README 6.5, with each hand's extra values
@@ -165,7 +200,7 @@ function resampleRich(frames, n = 32) {           // README 6.5, with each hand'
     for (const [idx, flags, flag] of S) {
       const both = flags.every(f => frames[i0][f] > 0.5 && frames[i1][f] > 0.5);
       for (const k of idx) o[k] = both ? (1 - w) * frames[i0][k] + w * frames[i1][k] : frames[near][k];
-      o[flag] = frames[near][flag];
+      if (flag !== null) o[flag] = frames[near][flag];
     }
     out.push(o);
   }
@@ -175,7 +210,7 @@ function resampleRich(frames, n = 32) {           // README 6.5, with each hand'
 const median = xs => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
                        return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
-function modelInput(win) {                        // win = 32 frames of 136 values -> 32 frames of 128 (section 2)
+function modelInput(win) {                        // win = 32 frames of 149 values -> 32 frames of 128 (section 2)
   return win.map(f => {
     const o = f.slice(0, 128);
     [[0, 63], [64, 127]].forEach(([off, flag]) => {
@@ -200,18 +235,32 @@ function modelInputSequence(win) {                // feature v2 (section 2b): mo
   return out;
 }
 
-function mirrorFeatures(frames) {                 // works on 128 or 136 values per frame
+function modelInputLocation(win) {                // feature v3 (section 2c): modelInput + the 13 location values
+  return modelInput(win).map((o, t) => {
+    const loc = win[t].slice(136, 149);
+    for (let i = 0; i < 6; i++) { if (o[63] < 0.5) loc[i] = 0; if (o[127] < 0.5) loc[6 + i] = 0; }
+    return o.concat(loc);
+  });
+}
+
+function mirrorFeatures(frames) {                 // works on 128, 141 or 149 values per frame
   return frames.map(f => {
     const D = f.length, x = f.slice();
     for (let i = 0; i < 63; i += 3) { x[i] = -x[i]; x[64 + i] = -x[64 + i]; }
-    if (D === 136) { x[128] = -x[128]; x[131] = -x[131]; }
     const o = x.slice(64, 128).concat(x.slice(0, 64));
-    if (D === 136) o.push(...x.slice(131, 134), ...x.slice(128, 131), x[135], x[134]);
+    if (D === 149) {
+      for (const i of [128, 131, 136, 138, 140, 142, 144, 146]) x[i] = -x[i];
+      o.push(...x.slice(131, 134), ...x.slice(128, 131), x[135], x[134],
+             ...x.slice(142, 148), ...x.slice(136, 142), x[148]);
+    } else if (D === 141) {
+      for (const i of [128, 130, 132, 134, 136, 138]) x[i] = -x[i];
+      o.push(...x.slice(134, 140), ...x.slice(128, 134), x[140]);
+    }
     return o;
   });
 }
 
-function autoHand(win) {                          // win = 32 frames of 136 values -> "right" | "left"
+function autoHand(win) {                          // win = 32 frames of 149 values -> "right" | "left"
   const lp = win.map(f => f[63] > 0.5), rp = win.map(f => f[127] > 0.5);
   const anyH = lp.filter((l, i) => l || rp[i]).length;
   if (anyH === 0) return "right";

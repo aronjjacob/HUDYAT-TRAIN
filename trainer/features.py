@@ -1,13 +1,16 @@
 """The model's features, mirroring and the dominant hand (docs/FEATURES.md is the contract; tests pin it).
 
-Extraction stores one RICH sample per clip, (32, 136) float32:
+Extraction stores one RICH sample per clip, (32, 149) float32:
 
     0-127    the v1 frame of README section 6 (unchanged)
     128-130  Left wrist, raw:  (x * W/H, y, z * W/H) of landmark 0, before the wrist is subtracted
     131-133  Right wrist, raw
     134      Left hand size:  |landmark 9 - landmark 0| in the same coordinates (the 6.3 scale)
     135      Right hand size
-    An absent hand's values are all zero.
+    136-141  Left hand location against the face (README 6.7): wrist, thumb tip, index tip (x, y)
+    142-147  Right hand location
+    148      Face present flag
+    An absent hand's values are all zero; without a face all 13 location values are zero.
 
 From it, the model input is derived (`derive`), 128 values per frame, in one of two feature versions the HUDYAT
 app knows, so a model trained here gets in the app the numbers it was trained on:
@@ -16,6 +19,9 @@ app knows, so a model trained here gets in the app the numbers it was trained on
     v2  "hand-relative-sequence-v1" (the format of Russel's trainer): landmarks 1-20 exactly as v1; the wrist is its
         movement since the hand's first valid frame of the clip, divided by the hand's median 2D palm length over
         the clip. A still hand (a photo) gives exactly v1.
+    v3  "hand-face-location-v1": v1 + the 13 location values of README 6.7 (141 values). The only version that
+        tells apart signs made with the same hand at different places (Father at the forehead, Mother at the
+        chin). Used for Family; the app runs its face model only for v3 models.
  Values 0-127 are divided 3D (README 6.3); the app divides by the 2D wrist -> landmark 9 length, so each
 present hand is divided once more by the 2D length of its own (already 3D-normalized) landmark 9. A hand whose 2D
 length is ~0 counts as absent, as in the app. (The app also stores the hands at other indices; the export reorders
@@ -34,12 +40,19 @@ import numpy as np
 from .landmarks import (FRAME_DIM, HAND_DIM, LEFT_FLAG, LEFT_OFFSET, RIGHT_FLAG, RIGHT_OFFSET, SCALE_EPS, Hand,
                         frame_vector, pick_hands)
 
-RICH_DIM = 136
+RICH_DIM = 149
 L_WRIST, R_WRIST = slice(128, 131), slice(131, 134)
 L_SCALE, R_SCALE = 134, 135
+L_LOC, R_LOC = slice(136, 142), slice(142, 148)
+FACE_FLAG = 148
+LOC_DIM = 13                          # README 6.7: 6 per hand + the face flag
+FACE_NOSE, FACE_FOREHEAD, FACE_CHIN = 1, 10, 152
+LOC_POINTS = [0, 4, 8]                # wrist, thumb tip, index tip
 
-VERSIONS = (1, 2)
-NORMALIZATIONS = {1: "hand-relative-v1", 2: "hand-relative-sequence-v1"}     # the names the HUDYAT app gives them
+VERSIONS = (1, 2, 3)
+NORMALIZATIONS = {1: "hand-relative-v1", 2: "hand-relative-sequence-v1",     # the names the HUDYAT app gives them
+                  3: "hand-face-location-v1"}
+APP_VERSIONS = (1, 2, 3)              # the ones the HUDYAT app computes (v3: with its face model)
 NORMALIZATION = NORMALIZATIONS[1]
 HANDS = ("right", "left")
 
@@ -78,7 +91,7 @@ def require_app_features(conf: dict | None, what: str, hint: str) -> None:
 def feature_dim(version: int = 1) -> int:
     if int(version) not in VERSIONS:
         raise ValueError(f"unknown feature version {version}")
-    return FRAME_DIM
+    return FRAME_DIM + LOC_DIM if int(version) == 3 else FRAME_DIM
 
 
 def normalization(version: int = 1) -> str:
@@ -107,8 +120,30 @@ def wrist_and_size(lm: np.ndarray, width: int, height: int) -> tuple[np.ndarray,
     return p[0], float(np.sqrt(((p[9] - p[0]) ** 2).sum()))
 
 
-def frame_vector_rich(hands: list[Hand], width: int, height: int) -> tuple[np.ndarray, bool]:
-    """(136-vector, duplicate_label_happened): the v1 frame + raw wrist and size per hand."""
+def location_features(face: np.ndarray | None, best: dict[str, Hand], width: int, height: int) -> np.ndarray:
+    """README 6.7: the 13 values (Left 6, Right 6, face flag). face: (N,3) MediaPipe face landmarks or None.
+    Each point is ((x - nose.x) / s, (y - nose.y) / s), s = the 2D forehead -> chin length, x aspect-corrected."""
+    out = np.zeros(LOC_DIM, dtype=np.float32)
+    if face is None or len(face) <= FACE_CHIN:
+        return out
+    a = width / height
+    f = np.asarray(face, dtype=np.float64)[:, :2] * [a, 1.0]
+    nose = f[FACE_NOSE]
+    s = float(np.hypot(*(f[FACE_FOREHEAD] - f[FACE_CHIN])))
+    if s < SCALE_EPS:
+        return out
+    for h, label in enumerate(("Left", "Right")):
+        if label in best:
+            p = np.asarray(best[label].landmarks, dtype=np.float64)[LOC_POINTS, :2] * [a, 1.0]
+            out[h * 6:h * 6 + 6] = ((p - nose) / s).reshape(-1)
+    out[12] = 1.0
+    return out
+
+
+def frame_vector_rich(hands: list[Hand], width: int, height: int,
+                      face: np.ndarray | None = None) -> tuple[np.ndarray, bool]:
+    """(149-vector, duplicate_label_happened): the v1 frame + raw wrist and size per hand + the location against
+    the face (zeros when no face is given or found)."""
     v1, duplicate = frame_vector(hands, width, height)
     out = np.zeros(RICH_DIM, dtype=np.float32)
     out[:FRAME_DIM] = v1
@@ -118,11 +153,13 @@ def frame_vector_rich(hands: list[Hand], width: int, height: int) -> tuple[np.nd
             w, s = wrist_and_size(best[label].landmarks, width, height)
             out[wr] = w
             out[sc] = s
+    out[L_LOC.start:] = location_features(face, best, width, height)
     return out, duplicate
 
 
 def photo_frame_rich(hand: Hand | None, width: int, height: int) -> np.ndarray:
-    """A photo's frame: its hand always in the Right slot (mirrored if labelled Left), see landmarks.image_frame."""
+    """A photo's frame: its hand always in the Right slot (mirrored if labelled Left), see landmarks.image_frame.
+    Photos are hand crops: no face, so the location values stay zero."""
     from .landmarks import image_frame
     out = np.zeros(RICH_DIM, dtype=np.float32)
     if hand is None:
@@ -140,15 +177,17 @@ def photo_frame_rich(hand: Hand | None, width: int, height: int) -> np.ndarray:
 # Model input
 # ----------------------------------------------------------------------------
 def derive(x: np.ndarray, version: int = 1) -> np.ndarray:
-    """Model input from rich samples: (T,136) -> (T,128), or (N,T,136) -> (N,T,128). The app's hand-relative-v1:
+    """Model input from rich samples: (T,149) -> (T,128), or (N,T,149) -> (N,T,128). The app's hand-relative-v1:
     every present hand's 63 values divided by the 2D length of its landmark 9 (wrist -> middle-finger MCP).
-    v2 (hand-relative-sequence-v1) then replaces each wrist by its movement over the clip (`_wrist_path`)."""
+    v2 (hand-relative-sequence-v1) then replaces each wrist by its movement over the clip (`_wrist_path`).
+    v3 (hand-face-location-v1) is v1 followed by the 13 location values, (T,141); a hand that v1 counts as
+    absent gets location zeros too."""
     feature_dim(version)
     x = np.asarray(x, dtype=np.float32)
     if x.shape[-1] != RICH_DIM:
         raise ValueError(f"expected rich samples with {RICH_DIM} values per frame, got {x.shape[-1]}")
     if int(version) == 2 and x.ndim < 2:
-        raise ValueError("feature v2 needs the frames of a clip, (T,136) or (N,T,136)")
+        raise ValueError("feature v2 needs the frames of a clip, (T,149) or (N,T,149)")
     out = x[..., :FRAME_DIM].astype(np.float64)
     for off, flag, wrist, size in ((LEFT_OFFSET, LEFT_FLAG, L_WRIST, L_SCALE), (RIGHT_OFFSET, RIGHT_FLAG, R_WRIST, R_SCALE)):
         hand = out[..., off:off + HAND_DIM]
@@ -160,6 +199,11 @@ def derive(x: np.ndarray, version: int = 1) -> np.ndarray:
             # The 2D palm length in the raw wrist's units: values 0-127 are divided by the 3D size, so landmark 9's
             # 2D length k is the 2D palm length / the 3D size.
             hand[..., 0:3] = _wrist_path(x[..., wrist].astype(np.float64), k * x[..., size], present)
+    if int(version) == 3:
+        loc = x[..., L_LOC.start:].astype(np.float64)
+        loc[..., 0:6] *= out[..., LEFT_FLAG:LEFT_FLAG + 1]
+        loc[..., 6:12] *= out[..., RIGHT_FLAG:RIGHT_FLAG + 1]
+        out = np.concatenate([out, loc], axis=-1)
     return out.astype(np.float32)
 
 
@@ -176,7 +220,7 @@ def _wrist_path(wrist: np.ndarray, palm: np.ndarray, present: np.ndarray) -> np.
 
 
 # ----------------------------------------------------------------------------
-# Mirror (works on both layouts: 128 or 136 values per frame; any leading shape)
+# Mirror (works on both layouts: 128 or 149 values per frame; any leading shape)
 # ----------------------------------------------------------------------------
 _X_HAND = np.concatenate([np.arange(LEFT_OFFSET, LEFT_OFFSET + HAND_DIM, 3),
                           np.arange(RIGHT_OFFSET, RIGHT_OFFSET + HAND_DIM, 3)])
@@ -186,18 +230,24 @@ _SWAP_HANDS = np.r_[np.arange(64, 128), np.arange(0, 64)]
 def mirror(x: np.ndarray) -> np.ndarray:
     """Left-right mirror image: x -> -x everywhere, then the Left and Right parts swap (flags too).
 
-    The raw wrist positions (rich layout) are only ever used as differences, so negating x is the mirror image."""
+    The raw wrist positions (rich layout) are only ever used as differences, so negating x is the mirror image.
+    The location values are measured from the nose, so negating their x mirrors them too (the face flag stays)."""
     x = np.array(x, dtype=np.float32, copy=True)
     d = x.shape[-1]
-    if d not in (FRAME_DIM, RICH_DIM):
+    if d not in (FRAME_DIM, FRAME_DIM + LOC_DIM, RICH_DIM):
         raise ValueError(f"unknown frame layout with {d} values")
     x[..., _X_HAND] *= -1
     order = np.arange(d)
     order[:FRAME_DIM] = _SWAP_HANDS
+    if d == FRAME_DIM + LOC_DIM:                    # the v3 model input: 128-133 Left location, 134-139 Right
+        x[..., 128:140:2] *= -1
+        order[128:134], order[134:140] = np.arange(134, 140), np.arange(128, 134)
     if d == RICH_DIM:
         x[..., [128, 131]] *= -1
         order[128:131], order[131:134] = np.arange(131, 134), np.arange(128, 131)
         order[134], order[135] = 135, 134
+        x[..., [136, 138, 140, 142, 144, 146]] *= -1
+        order[L_LOC], order[R_LOC] = np.arange(R_LOC.start, R_LOC.stop), np.arange(L_LOC.start, L_LOC.stop)
     return x[..., order]
 
 
@@ -222,7 +272,7 @@ def _path(x: np.ndarray, present: np.ndarray, wrist: slice, size: int) -> float:
 
 
 def auto_hand(x: np.ndarray) -> str:
-    """Which hand signs, from one rich window (T,136): "right" or "left".
+    """Which hand signs, from one rich window (T,149): "right" or "left".
 
     Mostly one hand visible -> that hand (labelled Left -> "left"). Mostly two hands -> the hand whose wrist
     travels further (path length / hand size). No hands or a tie -> "right"."""

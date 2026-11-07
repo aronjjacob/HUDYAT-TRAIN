@@ -18,6 +18,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DATA_DIR = Path.home() / "Documents" / "HUDYAT - HAND TRACKER"
 MODEL_PATH = PROJECT_DIR / "models" / "hand_landmarker.task"
 MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
+FACE_MODEL_PATH = PROJECT_DIR / "models" / "face_landmarker.task"   # face location (README 6.7); else the recorder's
 
 SIGNERS = ("S1", "S2", "S3", "S4", "S5", "S6", "S7")
 NONE_CATEGORY = "none"                            # not a sign: ignored if a dataset has it (models know only signs)
@@ -121,6 +122,7 @@ class Paths:
         self.experiments = self.work / "experiments"          # Test 1 / Test 2 runs: <test>/<category>/<run_id>/
         self.paper = self.work / "paper"                      # figures and tables for the paper
         self.exports = self.work / "exports"                  # named folders for the HUDYAT app (app_export.py)
+        self.datasets = self.work / "datasets"                # landmark datasets to share (dataset_export.py)
         self.jobs = self.work / "jobs"
         self.lock = work_root(settings) / "job.lock"        # one job at a time, whatever the dataset
         self.preview_cache = self.work / "preview_cache"
@@ -147,6 +149,17 @@ def check_data_dir(path: Path | None) -> list[str]:
     if not (path / "dataset" / "metadata.csv").exists():
         problems.append("dataset/metadata.csv not found: nothing has been recorded in this folder yet.")
     return problems
+
+
+def landmarks_only(data_dir: Path | None) -> bool:
+    """A dataset exported by dataset_export.py: the samples come with it, there are no videos to extract."""
+    p = Path(data_dir) / "dataset.json" if data_dir else None
+    if not p or not p.exists():
+        return False
+    try:
+        return bool(json.loads(p.read_text(encoding="utf-8")).get("landmarks_only"))
+    except (OSError, ValueError):
+        return False
 
 
 def detect_data_dir() -> Path | None:

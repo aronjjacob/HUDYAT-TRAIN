@@ -14,9 +14,10 @@ from . import settings as cfg
 
 INDEX_FIELDS = ["file", "category", "sign_id", "signer", "take", "fps", "n_frames", "trim_start",
                 "trim_end", "frames_kept", "hand_detect_rate", "both_hands_rate", "status",
-                "source_file", "width", "height", "extracted_at", "preprocess", "split", "format"]
+                "source_file", "width", "height", "extracted_at", "preprocess", "split", "format",
+                "face_detect_rate"]
 SPLIT_NAMES = ("train", "val", "test")
-SAMPLE_FORMAT = "rich136"          # (32, 136) samples of docs/FEATURES.md; older samples (32, 128) are re-extracted
+SAMPLE_FORMAT = "rich149"          # (32, 149) samples of docs/FEATURES.md; older samples (128 / 136) are re-extracted
 VALIDATION_FIELDS = ["time", "source_file", "decision", "reason", "reviewer"]
 
 STATUS_OK = "ok"
@@ -31,6 +32,11 @@ class PlainError(Exception):
         super().__init__(message)
         self.message = message
         self.hint = hint
+
+
+def plural(n: int, word: str, many: str | None = None) -> str:
+    """'1 clip', '3 clips': for messages, instead of 'clip(s)'."""
+    return f"{n} {word if n == 1 else many or word + 's'}"
 
 
 @dataclass(frozen=True)
@@ -160,7 +166,9 @@ def read_index(paths: cfg.Paths) -> pd.DataFrame:
                                              "format": str}, keep_default_na=False)
     if "format" not in df.columns:
         df["format"] = ""
-    for c in ("hand_detect_rate", "both_hands_rate", "fps"):
+    if "face_detect_rate" not in df.columns:
+        df["face_detect_rate"] = ""
+    for c in ("hand_detect_rate", "both_hands_rate", "fps", "face_detect_rate"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
     return df
 

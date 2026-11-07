@@ -82,8 +82,8 @@ def fit_model(ctx, train_items, val_items, Xtr, ytr, Xva, yva, labels, opts, mir
             ctx.log(f"[{tag}] epoch {epoch + 1}/{epochs}  loss {logs.get('loss', 0):.4f}  "
                     f"acc {logs.get('accuracy', 0):.3f}  val_loss {logs.get('val_loss', 0):.4f}  "
                     f"val_acc {logs.get('val_accuracy', 0):.3f}")
-            ctx.progress((epoch + 1) / epochs, f"epoch {epoch + 1} / {epochs} (stops early when validation stops "
-                                               f"improving)")
+            ctx.progress((epoch + 1) / epochs, f"epoch {epoch + 1} / {epochs} · stops early when validation stops "
+                                               f"improving")
 
     class Batches(keras.utils.PyDataset):
         def __init__(self):

@@ -25,9 +25,10 @@ from pathlib import Path
 from . import settings as cfg
 from .dataset import PlainError
 
-JOBS = ("extract", "experiment", "train", "export", "live", "paper")
+JOBS = ("extract", "experiment", "train", "export", "live", "paper", "dataset")
 JOB_TITLES = {"extract": "Extraction", "experiment": "Model test", "train": "Model training",
-              "export": "Export", "live": "Live test", "paper": "Figure generation"}
+              "export": "Export", "live": "Live test", "paper": "Figure generation",
+              "dataset": "Dataset export"}
 TOKEN_ENV = "HUDYAT_JOB_TOKEN"
 STALE_NO_PID_S = 60
 
@@ -108,8 +109,8 @@ def _mark_crashed(paths: cfg.Paths, info: dict) -> None:
     st = read_status(paths)
     if st and st.get("state") == "running" and st.get("token") == info.get("token"):
         st.update(state="error", finished=_now(),
-                  message=f"The {JOB_TITLES.get(info.get('job'), 'job')} stopped unexpectedly "
-                          "(the window was closed or the computer went to sleep).",
+                  message=f"The {JOB_TITLES.get(info.get('job'), 'job')} stopped unexpectedly: "
+                          "the window was closed or the computer went to sleep.",
                   hint="Start it again. Finished parts are kept.")
         save_status(paths, st)
 

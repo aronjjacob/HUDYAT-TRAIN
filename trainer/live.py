@@ -34,7 +34,7 @@ APP_CLIP_S = 2.0      # the app's fixed clip for moving signs (category-recognit
 APP_MIN_SCORE, APP_MIN_MARGIN = 0.80, 0.15      # the app's acceptance gates (gesture-lock.ts DEFAULT_GATES)
 LIVE_FIELDS = ["time", "tester", "tester_hand", "target", "prediction", "confidence", "correct", "response_time_ms",
                "model_run_id", "feature_version", "recognizer", "capture", "margin", "time_from_hand_ms"]
-CAPTURES = {"fixed": "Fixed (sign window, mirror)", "app": "As the app today (2-second clip)"}
+CAPTURES = {"fixed": "Fixed: sign window, mirror", "app": "As the app today: 2-second clip"}
 # A live-test setup = (recognizer, capture). The paper reports the first one that has attempts as its live result.
 SETUPS = {("app", "fixed"): "App model · fixed capture", ("trainer", "fixed"): "Trainer model",
           ("app", "app"): "App model · app capture today"}
@@ -222,13 +222,14 @@ def recommended_input(window: Window, hand: str = "auto", params: dict | None = 
     the app, the window cut to the frames with a hand (6.4), resampled without blending with an absent hand (6.5),
     and a left-handed signer mirrored (hand: right / left / auto). (32, 128) in the app's layout.
 
-    Feature v2 is converted after resampling, like its training samples (app_export.WRIST_PATH)."""
+    Feature v2 is converted after resampling, like its training samples (app_export.WRIST_PATH). Feature v3 is
+    converted per frame like v1, with the location values against the face (32, 141)."""
     from .app_export import to_app_layout
     from .features import derive, mirror, resolve_hand
     from .landmarks import resample
     sample, start, end, _, _ = window_and_sample(window.frames, window.counts, window.fps, params=params)
     used = resolve_hand(sample, hand) if canonical else "right"
-    x = derive(sample, 2) if version == 2 else resample(derive(window.frames, 1)[start:end + 1])
+    x = derive(sample, 2) if version == 2 else resample(derive(window.frames, 3 if version == 3 else 1)[start:end + 1])
     if used == "left":
         x = mirror(x)
     return to_app_layout(x), {"hand_used": used, "trim": (start, end)}
@@ -263,6 +264,8 @@ class AppClassifier:
         self.feature_version = version_of(pre["normalization"])
         self.version = meta["version"]
         self.model_run_id = (pre.get("trainer") or {}).get("model_run_id") or ""
+        if self.feature_version == 3:
+            self.capture = capture = "fixed"            # the app's 2-second clip predates the face location
         self.canonical = bool((pre.get("handedness") or {}).get("canonical", True)) and capture == "fixed"
         self.threshold = APP_MIN_SCORE
         ex, sw = pre.get("extraction", {}), pre.get("sign_window", {})
@@ -381,6 +384,16 @@ def read_attempts(path: Path):
     df["capture"] = df["capture"].replace("", "fixed")
     df["tester_hand"] = df["tester_hand"].str.strip().str.lower()
     return df[LIVE_FIELDS + [c for c in df.columns if c not in LIVE_FIELDS]]
+
+
+def by_model(df) -> list[dict]:
+    """Attempts per model (model run + feature version), in run order: model_run_id, feature_version (None when an
+    old file did not record it), attempts, accuracy."""
+    rows = []
+    for (run, fv), g in df.groupby([df["model_run_id"].replace("", "not recorded"), df["feature_version"]], sort=True):
+        rows.append({"model_run_id": run, "feature_version": int(fv) if str(fv).isdigit() else None,
+                     "attempts": len(g), "accuracy": float(g["correct"].mean())})
+    return rows
 
 
 def is_correct(prediction: str, confidence: float, target: str, threshold: float = 0.85) -> bool:

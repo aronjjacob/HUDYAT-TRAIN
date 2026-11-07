@@ -145,7 +145,7 @@ def test_rich_absent_hand_extras_stay_zero():
     x[10:14, F.L_SCALE] = 0
     for _ in range(100):
         y = A.augment_one(x, rng, mirror_ok=False)
-        assert y.shape == (32, 136)
+        assert y.shape == (32, F.RICH_DIM)
         assert not y[:, 64:128].any() and not y[:, F.R_WRIST].any() and not y[:, F.R_SCALE].any()
         absent = y[:, 63] < 0.5
         assert not y[absent][:, F.L_WRIST].any() and not y[absent][:, F.L_SCALE].any()

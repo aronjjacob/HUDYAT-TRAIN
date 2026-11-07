@@ -105,7 +105,7 @@ def run(ctx, category: str, from_run: str | None = None, opts: dict | None = Non
             for it in items:
                 w.writerow([name, it["file"], it["label"], it["signer"], it["hand"]])
     acc = conf["best_val_accuracy"]
-    msg = f"Model for {category} trained" + (f" (validation accuracy {acc:.1%})." if acc is not None else ".")
+    msg = f"Model for {category} trained" + (f": validation accuracy {acc:.1%}." if acc is not None else ".")
     ctx.log(msg)
     return {"message": msg, "model_run_id": model_run_id}
 
@@ -150,7 +150,7 @@ def run_many(ctx, categories: list[str], from_run: str | None = None, opts: dict
     n = len(categories)
     for i, c in enumerate(categories):
         if n > 1:
-            ctx.progress(i / n, f"{c} ({i + 1} of {n})")
+            ctx.progress(i / n, f"{c} · {i + 1} of {n}")
         try:
             msgs.append(run(ctx, c, from_run=from_run, opts=opts, fit=fit)["message"])
             trained.append(c)
@@ -165,5 +165,5 @@ def run_many(ctx, categories: list[str], from_run: str | None = None, opts: dict
     msgs += [paper_after_training(ctx, c) for c in trained]
     msg = " ".join(m for m in msgs if m)
     if skipped:
-        msg += f" Skipped (no usable landmarks): {', '.join(skipped)}."
+        msg += f" Skipped, no usable landmarks: {', '.join(skipped)}."
     return {"message": msg, "trained": trained, "skipped": skipped}

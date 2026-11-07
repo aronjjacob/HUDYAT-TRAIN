@@ -20,7 +20,7 @@ from . import dataset as ds
 from . import live_ui as ui
 from . import recorder
 from . import settings as cfg
-from .landmarks import create_landmarker, detect
+from .landmarks import create_face_landmarker, create_landmarker, detect, detect_face
 from .live import CAPTURES, AppClassifier, AppClipSegmenter, Classifier, LiveSegmenter, save_attempt
 from .live_session import LiveSession
 
@@ -51,6 +51,7 @@ def draw_screen(frame, hands: list, sess: LiveSession, info: dict) -> tuple[np.n
         canvas, rect = ui.blank_canvas()
     else:
         canvas, rect = ui.compose_video(frame, mirror=True)
+        ui.draw_face_points(canvas, info.get("face"), rect, mirrored=True)
         ui.draw_hands(canvas, hands, rect, mirrored=True)
     test = sess.mode == "test"
 
@@ -211,17 +212,15 @@ KEYS = {ord(" "): "pause", ord("n"): "next", ord("N"): "next", ord("h"): "hand",
 def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: str = "right", target: str = "",
         trials: int = 25, hand: str | None = None, camera: int | None = None, backend: str | None = None,
         video: str | None = None, headless: bool = False, threshold: float | None = None,
-        screenshot: str | None = None, recognizer: str = "trainer", capture: str = "fixed") -> dict:
+        screenshot: str | None = None, recognizer: str = "trainer", capture: str = "fixed",
+        export: str | None = None) -> dict:
     import cv2
     s = cfg.load_settings()
     paths = cfg.Paths(s)
     mdir = paths.model_dir(category)
     if recognizer == "app":
-        from .app_export import model_export_name
-        edir = paths.exports / model_export_name(paths, category)
-        if not (edir / "model.json").exists():
-            raise ds.PlainError(f"No app export of '{category}' yet.",
-                                "Export it on the Train model page (Export for the app), then start the live test.")
+        from .app_export import export_dir
+        edir = export_dir(paths, category, export)
     elif not (mdir / "model.keras").exists():
         raise ds.PlainError(f"No final model for '{category}'.", "Train it first on the Train model page.")
     thr = float(threshold if threshold is not None else s.get("confidence_threshold", 0.85))
@@ -232,24 +231,27 @@ def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: s
     if recognizer == "app":
         clf = AppClassifier(edir, capture)
         thr = clf.threshold
-        engine = f"App model {clf.version[:8]} · {'fixed capture' if capture == 'fixed' else 'app capture (2 s)'}"
+        engine = (f"App model v{clf.feature_version} {clf.version[:8]} · "
+                  f"{'fixed capture' if capture == 'fixed' else 'app capture (2 s)'}")
     else:
         clf = Classifier(mdir, thr)
         capture = "fixed"
-        engine = "Trainer model"
+        engine = f"Trainer model v{clf.feature_version}"
     if mode == "test" and target and target not in clf.labels:
         raise ds.PlainError(f"'{target}' is not a sign of the {category} model.", "Pick a sign from the list.")
     sess = LiveSession(clf.labels, mode=mode, target=target or None, trials=int(trials),
                        hand=hand or s.get("default_hand") or "auto", threshold=thr)
     cap, fps, from_file = open_source(video, camera, backend)
     if not cap.isOpened():
-        raise ds.PlainError(f"Could not open camera {camera} ({backend}).",
+        raise ds.PlainError(f"Could not open camera {camera} with {backend.upper()}.",
                             "Close Zoom/Teams/the Camera app, or pick another camera or backend in Settings.")
     shots = Path(screenshot) if screenshot else None
     if shots:
         shots.mkdir(parents=True, exist_ok=True)
     taken: set[str] = set()
     landmarker = create_landmarker(params=clf.params)
+    # Feature v3 measures the hands against the face (README 6.7); the other versions don't need the face model.
+    face_landmarker = create_face_landmarker() if int(clf.feature_version) == 3 else None
     seg = AppClipSegmenter(fps) if capture == "app" else LiveSegmenter(fps)
     t_hand: float | None = None                               # when the current window's first hand was seen
     from .features import frame_vector_rich
@@ -322,8 +324,9 @@ def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: s
             last_ts = ts
             frame_i += 1
             hands = detect(landmarker, frame, ts)                      # UNMIRRORED frame
+            face = detect_face(face_landmarker, frame, ts) if face_landmarker is not None else None
             h, w = frame.shape[:2]
-            vec, _ = frame_vector_rich(hands, w, h)
+            vec, _ = frame_vector_rich(hands, w, h, face)
             was_signing = seg.signing
             win = seg.push(vec, len(hands))
             if not was_signing and (seg.signing or win is not None):          # a window started with this frame
@@ -355,7 +358,7 @@ def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: s
                     ctx.progress(sess.trial / max(1, sess.trials),
                                  f"Trial {sess.trial} / {sess.trials}: {sess.correct} correct")
             canvas, hitmap = draw_screen(frame, hands, sess, {"category": category, "hands_seen": bool(hands),
-                                                              "engine": engine})
+                                                              "engine": engine, "face": face})
             if attempt is not None:
                 snap("summary" if sess.finished else sess.mode)
             if not headless:
@@ -373,12 +376,14 @@ def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: s
                 break
     finally:
         landmarker.close()
+        if face_landmarker is not None:
+            face_landmarker.close()
         cap.release()
         if not headless:
             cv2.destroyAllWindows()
-    msg = f"Live test finished: {len(sess.history) if mode == 'free' else sess.trial} attempt(s)"
+    msg = f"Live test finished: {ds.plural(len(sess.history) if mode == 'free' else sess.trial, 'attempt')}"
     if sess.trial:
-        msg += f", {sess.correct} correct ({sess.correct / sess.trial:.0%})"
+        msg += f", {sess.correct} correct, {sess.correct / sess.trial:.0%}"
     done = sess.attempts if mode == "test" else list(sess.history)
     return {"message": msg + ".", "attempts": [dict(a.__dict__) for a in done], "correct": sess.correct,
             "screenshots": sorted(taken)}
