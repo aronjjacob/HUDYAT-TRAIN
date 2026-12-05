@@ -8,6 +8,7 @@ import streamlit as st
 
 from trainer import experiments as E
 from trainer.app_export import exported_files, last_export
+from trainer.features import EXPRESSION_VERSION
 from trainer.train import load_config
 
 from . import data_source, state
@@ -107,6 +108,9 @@ def export(snap: state.Snapshot, cat: str, conf: dict) -> None:
     if not conf:
         note("Train a model first.")
         return
+    if conf.get("feature_version") == EXPRESSION_VERSION:
+        note("Use this facial-expression model in Trainer Live Test.")
+        return
     note("model.json, weights.bin, parity.json")
     job_button("export", "Export for the app", ["--category", cat], None, key="fm_export")
     chk = last_export(snap.paths, cat)
@@ -146,7 +150,9 @@ def export_all(snap: state.Snapshot) -> None:
         note("Train a model first.")
         return
     note("model.json, weights.bin, parity.json")
-    pick = st.multiselect("Models to export", snap.finals, default=snap.finals, key="fm_export_pick")
+    exportable = [c for c in snap.finals
+                  if (load_config(snap.paths, c) or {}).get("feature_version") != EXPRESSION_VERSION]
+    pick = st.multiselect("Models to export", exportable, default=exportable, key="fm_export_pick")
     job_button("export", f"Export {len(pick)} for the app", ["--category", *pick],
                None if pick else "Tick at least one model to export.", key="fm_export_all")
     job_monitor("export")

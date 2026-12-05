@@ -38,6 +38,22 @@ this file and checks that it gives the same numbers as the trainer.
 
 Samples are stored **as recorded**. A left-handed signer's sample is not flipped when stored (README 6.1).
 
+### WH-Questions videos (155 stored values)
+
+The hand and face detectors use the same unmirrored video frame and timestamp. WH-Questions extraction
+appends six aspect-corrected 2D distances divided by the forehead-to-chin distance (landmarks 10 and 152).
+
+| Stored index | Measurement | Face landmarks |
+|---|---|---|
+| 149–150 | Brow to upper eyelid on each side | 105–159, 334–386 |
+| 151–152 | Eyelid opening on each side | 159–145, 386–374 |
+| 153 | Lip opening | 13–14 |
+| 154 | Mouth width | 61–291 |
+
+The values are zero when the face is missing. Resampling interpolates them when both neighboring frames
+contain a face and copies the nearest frame otherwise. Mirroring swaps the two brows and the two eye
+openings. The mouth measurements and face flag are symmetric.
+
 ## 2. Model input (128 values per frame, the app's "hand-relative-v1")
 
 Feature **v1**. Per present hand, every landmark minus the wrist, in pixels
@@ -80,9 +96,16 @@ v1 and v2 put every hand at the same place, so two signs with the same hand shap
 location values 136–148** of the stored frame: **141 values**, the frame of README 6.2. A hand that v1 counts as
 absent gets 6 location zeros.
 
+## 2d. Feature v4 (hand-face-expression-v1)
+
+The Trainer model receives 135 values per frame, in order: the 128 v2 features, the face-present flag
+(stored index 148), and the six expression measurements. Trainer Live Test uses the same model input
+conversion after resampling. Extract WH-Questions videos again to upgrade any 149-value samples.
+V4 is available for evaluation, training, and Trainer Live Test. Browser exports support v1–v3.
+
 ## 3. Mirroring (a left-handed version of a sample)
 
-On any layout (128, 141 or 149 values per frame):
+For 128, 141, 149 and 155 values per frame:
 
 1. Negate every **x**: the 21 x values of each hand (indices `0, 3, …, 60` and `64, 67, …, 124`), and
    the x of the raw wrists / movements (128 and 131), and the x of the location points (149 layout:
@@ -90,6 +113,8 @@ On any layout (128, 141 or 149 values per frame):
 2. **Swap the Left and Right parts**: values 0–63 ↔ 64–127 (the flags move with their hand), in the
    149 layout 128–130 ↔ 131–133, 134 ↔ 135 and 136–141 ↔ 142–147, in the v3 input 128–133 ↔ 134–139.
    The face flag stays.
+
+In the 155-value layout, also swap 149 ↔ 150 and 151 ↔ 152.
 
 Mirroring twice gives back the original. The raw wrist positions are only ever used as differences, so
 negating x is the mirror image; the location points are measured from the nose, so negating their x is too.

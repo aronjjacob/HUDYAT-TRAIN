@@ -97,14 +97,15 @@ def _slots(width: int) -> list[tuple[np.ndarray, tuple[int, ...], int | None]]:
         return [(np.array(left), (LEFT_FLAG,), LEFT_FLAG), (np.array(right), (RIGHT_FLAG,), RIGHT_FLAG),
                 (np.arange(128, 134), (LEFT_FLAG, face), None), (np.arange(134, 140), (RIGHT_FLAG, face), None),
                 (np.array([], int), (), face)]
-    if width != 149:
+    from .features import EXPRESSION_RICH_DIM, RICH_DIM
+    if width not in (RICH_DIM, EXPRESSION_RICH_DIM):
         raise ValueError(f"unknown frame layout with {width} values")
     left += [128, 129, 130, 134]
     right += [131, 132, 133, 135]
     face = 148
     return [(np.array(left), (LEFT_FLAG,), LEFT_FLAG), (np.array(right), (RIGHT_FLAG,), RIGHT_FLAG),
             (np.arange(136, 142), (LEFT_FLAG, face), None), (np.arange(142, 148), (RIGHT_FLAG, face), None),
-            (np.array([], int), (), face)]
+            (np.arange(RICH_DIM, width), (face,), face)]
 
 
 def resample(frames: np.ndarray, n_out: int = N_FRAMES, times: np.ndarray | None = None) -> np.ndarray:
@@ -145,8 +146,8 @@ def present_mask(frames: np.ndarray) -> np.ndarray:
 
 @dataclass
 class ClipResult:
-    sample: np.ndarray          # (32,149) float32, the rich sample (docs/FEATURES.md)
-    frames: np.ndarray          # (T,149) all frames before trimming
+    sample: np.ndarray          # 32 frames of rich features (docs/FEATURES.md)
+    frames: np.ndarray          # all frames before trimming
     hand_counts: np.ndarray     # (T,) number of hands MediaPipe detected per frame
     fps: float
     width: int
@@ -249,8 +250,8 @@ def detect(landmarker, frame_bgr: np.ndarray, timestamp_ms: int, data_dir: Path 
 
 
 def extract_clip(video_path: Path, fps_hint: float | None = None, model_path: Path = cfg.MODEL_PATH,
-                 data_dir: Path | None = None, params: dict | None = None) -> ClipResult:
-    """Read every frame of a clip, run MediaPipe (hands and face), build the (32,149) rich sample."""
+                 data_dir: Path | None = None, params: dict | None = None, *, expressions: bool = False) -> ClipResult:
+    """Read every frame of a clip, run MediaPipe (hands and face), build a 32-frame rich sample."""
     import cv2
     from .features import FACE_FLAG, frame_vector_rich
     cap = cv2.VideoCapture(str(video_path))
@@ -277,7 +278,7 @@ def extract_clip(video_path: Path, fps_hint: float | None = None, model_path: Pa
             last_ts = ts
             hands = detect(landmarker, frame, ts, data_dir)
             face = detect_face(face_landmarker, frame, ts)
-            v, dup = frame_vector_rich(hands, width, height, face)
+            v, dup = frame_vector_rich(hands, width, height, face, expressions=expressions)
             if dup:
                 dups.append(i)
             vectors.append(v)

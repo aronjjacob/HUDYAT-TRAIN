@@ -37,13 +37,14 @@ def _worker(job: dict) -> dict:
     os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
     from .landmarks import IMAGE_EXT, extract_clip, extract_image
     row = dict(job["row"])
+    sample_format = ds.sample_format(row["category"], job["video"])
     try:
         if Path(job["video"]).suffix.lower() in IMAGE_EXT:
             r = extract_image(Path(job["video"]), Path(job["model"]), Path(job["data_dir"]), job["params"],
                               landmarker=_image_landmarker(job["model"], job["params"], job["params_id"]))
         else:
             r = extract_clip(Path(job["video"]), job["fps_hint"], Path(job["model"]), Path(job["data_dir"]),
-                             job["params"])
+                             job["params"], expressions=sample_format == ds.EXPRESSION_FORMAT)
         out = Path(job["out"])
         out.parent.mkdir(parents=True, exist_ok=True)
         np.save(out, r.sample.astype(np.float32))
@@ -54,7 +55,7 @@ def _worker(job: dict) -> dict:
                    status=ds.STATUS_OK if r.hand_detect_rate >= job["thr"] else ds.STATUS_LOW)
         row["_dups"] = r.duplicate_frames
         row["preprocess"] = job["params_id"]
-        row["format"] = ds.SAMPLE_FORMAT
+        row["format"] = sample_format
     except Exception as e:  # noqa: BLE001
         row.update(status=ds.STATUS_FAILED, _error=f"{type(e).__name__}: {e}")
     row["extracted_at"] = datetime.now().isoformat(timespec="seconds")
@@ -103,7 +104,7 @@ def plan(paths: cfg.Paths, data_dir: Path, reextract_all: bool = False,
         rel = ds.npy_rel_path(m)
         old = existing.get(rel)
         if (not reextract_all and old is not None and old.get("status") != ds.STATUS_FAILED
-                and old.get("format") == ds.SAMPLE_FORMAT and (paths.work / rel).exists()):
+                and old.get("format") == ds.sample_format(m["category"], m["file_path"]) and (paths.work / rel).exists()):
             continue
         todo.append({"file": rel, "category": m["category"], "sign_id": m["sign_id"], "signer": m["signer"],
                      "take": m.get("take", ""), "source_file": m["file_path"], "split": m.get("split", ""),

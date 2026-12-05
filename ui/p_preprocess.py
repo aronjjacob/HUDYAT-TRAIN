@@ -66,7 +66,7 @@ def status(snap: state.Snapshot) -> dict:
         if uc.empty:
             out[c] = {"kept": kept, "new": todo, "old": 0, "ready": 0, "left": 0}
             continue
-        ok, cur = uc["excluded_reason"].eq(""), uc["format"].eq(ds.SAMPLE_FORMAT)
+        ok, cur = uc["excluded_reason"].eq(""), uc["format"].isin(ds.RICH_FORMATS)
         old = int((ok & ~cur).sum())
         out[c] = {"kept": kept, "new": max(0, todo - old), "old": old, "ready": int((ok & cur).sum()),
                   "left": int((~ok).sum())}
@@ -212,7 +212,7 @@ def _hand_stats(work: str, key: tuple, clips: pd.DataFrame):
 
 
 def hands_section(snap: state.Snapshot, ok: pd.DataFrame) -> None:
-    rich = ok[(ok["format"] == ds.SAMPLE_FORMAT) & ok["signer"].isin(cfg.SIGNERS)]
+    rich = ok[ok["format"].isin(ds.RICH_FORMATS) & ok["signer"].isin(cfg.SIGNERS)]
     if rich.empty:
         return
     section("Hands per signer")

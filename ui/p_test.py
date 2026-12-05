@@ -97,19 +97,21 @@ def results(snap: state.Snapshot, shown: list[dict]) -> None:
     show_run(snap, next(r for r in shown if r["run_id"] == rid))
 
 
-FEATURES = {1: "v1 · hand shape", 2: "v2 · hand shape + wrist movement", 3: "v3 · hand shape + face location, for Family"}
+FEATURES = {1: "v1 · hand shape", 2: "v2 · hand shape + wrist movement", 3: "v3 · hand shape + face location, for Family",
+            4: "v4 · hand and facial movement, for WH-Questions"}
 
 
 FEATURES_HELP = ("v1, hand-relative-v1: the hand's shape in every frame; the wrist is always 0. "
                  "v2, hand-relative-sequence-v1: the same, plus how far the wrist moved since the sign started, the "
                  "format of Russel's trainer. v3, hand-face-location-v1: v1 plus where the hand is against the face, "
                  "e.g. Father at the forehead and Mother at the chin; meant for Family, where the place on the face "
-                 "matters. Compare them with the same seed.")
+                 "matters. v4 adds facial expression measurements to v2 and requires WH-Questions video extraction. "
+                 "Use v4 in Trainer Live Test.")
 
 
 def version_pick(key: str, where=st, label: str = "Model input", horizontal: bool = False) -> int:
-    """The feature version (1, 2 or 3) the model is trained on."""
-    return where.radio(label, [1, 2, 3], key=f"{key}_features", format_func=FEATURES.get, horizontal=horizontal,
+    """The feature version the model is trained on."""
+    return where.radio(label, list(FEATURES), key=f"{key}_features", format_func=FEATURES.get, horizontal=horizontal,
                        help=FEATURES_HELP)
 
 

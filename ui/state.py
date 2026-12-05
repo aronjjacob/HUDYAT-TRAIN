@@ -118,9 +118,13 @@ def snapshot() -> Snapshot:
     snap.index = ds.read_index(paths)
     rich = set()
     if not snap.index.empty:
-        ok = snap.index[(snap.index["status"] != ds.STATUS_FAILED) & (snap.index["format"] == ds.SAMPLE_FORMAT)]
+        expected = [ds.sample_format(c, f) for c, f in zip(snap.index["category"], snap.index["source_file"])]
+        current = snap.index["format"].eq(expected)
+        if cfg.landmarks_only(d):
+            current = snap.index["format"].isin(ds.RICH_FORMATS)
+        ok = snap.index[(snap.index["status"] != ds.STATUS_FAILED) & current]
         rich = {f for f in ok["file"] if (paths.work / f).exists()}
-        old = snap.index[(snap.index["status"] != ds.STATUS_FAILED) & (snap.index["format"] != ds.SAMPLE_FORMAT)]
+        old = snap.index[(snap.index["status"] != ds.STATUS_FAILED) & ~current]
         old_files = set(old["file"])
     else:
         old_files = set()

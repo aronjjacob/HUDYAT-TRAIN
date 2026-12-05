@@ -29,7 +29,7 @@ LOCATIONS = ((LEFT_FLAG, F.L_LOC), (RIGHT_FLAG, F.R_LOC))                       
 
 
 def _rich(x: np.ndarray) -> bool:
-    return x.shape[-1] == F.RICH_DIM
+    return x.shape[-1] in (F.RICH_DIM, F.EXPRESSION_RICH_DIM)
 
 
 def _hand_view(x: np.ndarray, off: int) -> np.ndarray:
@@ -50,6 +50,7 @@ def zero_absent(x: np.ndarray) -> np.ndarray:
         for flag, loc in LOCATIONS:
             x[(x[:, flag] < 0.5) | no_face, loc] = 0.0
         x[no_face, F.FACE_FLAG] = 0.0
+        x[no_face, F.RICH_DIM:] = 0.0
     return x
 
 

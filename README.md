@@ -133,6 +133,10 @@ loaded, so switching it needs no re-extraction.
 
 ## 6. How it works
 
+Trainer reads the configured dataset's `signs.csv`. The HUDYAT-TRACK catalog at commit `14debfa`
+has 126 signs, including 8 Animals and 8 Municipalities/Cities. The categories appear from the catalog;
+extraction and training depend on their kept video recordings.
+
 ### 6.1 Preprocessing (identical to the browser app)
 
 Recorder README section 6: MediaPipe HandLandmarker (VIDEO mode, 2 hands, the same
@@ -149,12 +153,15 @@ clips where the face was found in < 80 % of the sign are listed in the log as re
 input is **128 values per frame** (Left 63 + present flag, Right 63 + flag),
 normalized exactly like the HUDYAT app does it (`hand-relative-v1`: per hand, relative to the wrist,
 divided by the 2D wrist → middle-finger MCP length), so a model trained here sees the same numbers
-in the app. Three feature versions (*Model input* in the training settings, `--feature-version`): **v1**
+in the app. Browser-compatible feature versions (*Model input* in the training settings, `--feature-version`): **v1**
 (`hand-relative-v1`, the wrist is always 0), **v2** (`hand-relative-sequence-v1`, the format of Russel's
 trainer: v1 plus the wrist's movement since the sign started) and **v3** (`hand-face-location-v1`, 141
 values: v1 plus where the hand is against the face, so Father at the forehead and Mother at the chin differ).
-v3 is for Family; its export also names the face model, which the app loads only for v3 models. All
-come from the stored samples, so switching needs no new extraction; compare them with the same seed. The exact definitions and a JavaScript reference are
+v3 is for Family and its export names the face model. All three versions can use the existing
+149-value samples. For WH-Questions, **v4** adds six measurements of brow, eyelid and mouth movement
+from the same frames as the hands. On Preprocess, choose **WH-Questions** and click **Extract landmarks**.
+Trainer schedules clips with missing samples or the older format; then choose **v4** to evaluate or train.
+V4 runs in Trainer Live Test. The exact definitions and a JavaScript reference for the browser features are
 in [`docs/FEATURES.md`](docs/FEATURES.md).
 
 ### 6.2 Training

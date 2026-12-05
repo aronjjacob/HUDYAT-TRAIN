@@ -26,7 +26,7 @@ def preprocess_json(conf: dict, settings: dict | None = None) -> dict:
     pre = conf["preprocess"]
     v = int(conf["feature_version"])
     return {
-        "contract": CONTRACT, "frames": 32, "stored_frame_values": F.RICH_DIM,
+        "contract": CONTRACT, "frames": 32, "stored_frame_values": F.EXPRESSION_RICH_DIM if v == F.EXPRESSION_VERSION else F.RICH_DIM,
         "feature_version": v, "features_per_frame": F.feature_dim(v), "normalization": F.normalization(v),
         **pre, "recorder_values": recorder.is_default(pre),
         "handedness": {"canonical": bool(conf["opts"]["canonical"]), "default_hand": "auto",
@@ -53,12 +53,12 @@ def run(ctx, category: str, from_run: str | None = None, opts: dict | None = Non
     else:
         o = dict(E.DEFAULT_OPTS)
     o.update({k: v for k, v in (opts or {}).items() if v is not None})
-    clips, labels = E.clip_table(category)
+    clips, labels = E.clip_table(category, version=int(o['feature_version']))
     sp = S.train_val_split(clips, int(o["seed"]))
     train_items = E._items_with(clips, sp["train"])
     val_items = E._items_with(clips, sp["val"])
-    Xtr, ytr = E.load_rich(paths.work, train_items, labels)
-    Xva, yva = E.load_rich(paths.work, val_items, labels)
+    Xtr, ytr = E.load_rich(paths.work, train_items, labels, int(o["feature_version"]))
+    Xva, yva = E.load_rich(paths.work, val_items, labels, int(o["feature_version"]))
     if o["canonical"]:
         Xtr = E.to_canonical(Xtr, [it["hand"] for it in train_items])
         Xva = E.to_canonical(Xva, [it["hand"] for it in val_items])

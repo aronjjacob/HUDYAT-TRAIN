@@ -2,10 +2,10 @@
 so every step can also run without the UI:
 
   python extract.py [--all] [--category C ...]
-  python experiment.py --test random|loso --category C|all [--feature-version 1|2|3] [--no-canonical] [--mirror-aug]
+  python experiment.py --test random|loso --category C|all [--feature-version 1|2|3|4] [--no-canonical] [--mirror-aug]
                        [--epochs 150 --batch 32 --aug 5 --seed 42]
   python experiment.py --resume RUN_ID
-  python train.py --category C [C ...]|all [--from-run RUN_ID] [--feature-version 1|2|3] [--no-canonical]
+  python train.py --category C [C ...]|all [--from-run RUN_ID] [--feature-version 1|2|3|4] [--no-canonical]
                   [--epochs 150 ...]                                     (one model per category)
   python export_model.py --category C [C ...]|all          (the HUDYAT app's model files)
   python paper.py --category C                                         (figures + tables for the paper)
@@ -50,7 +50,7 @@ def main(job: str, argv: list[str] | None = None) -> int:
     elif job == "experiment":
         p.add_argument("--test", choices=["random", "loso"])
         p.add_argument("--category", nargs="+", help="one or more categories, or all")
-        p.add_argument("--feature-version", type=int, choices=[1, 2, 3], help="model input: 1 = hand-relative-v1 (wrist always 0), 2 = hand-relative-sequence-v1 (+ the wrist's movement), 3 = hand-face-location-v1 (v1 + where the hand is against the face; for Family; the app runs a face model for it)")
+        p.add_argument("--feature-version", type=int, choices=[1, 2, 3, 4], help="model input: 1 = hand-relative-v1 (wrist always 0), 2 = hand-relative-sequence-v1 (+ the wrist's movement), 3 = hand-face-location-v1 (hand location relative to the face), 4 = hand-face-expression-v1 (WH-Questions, Trainer live testing)")
         p.add_argument("--no-canonical", action="store_true", help="do not mirror left-handed clips")
         p.add_argument("--mirror-aug", action="store_true", help="mirror a share of the training clips")
         p.add_argument("--mirror-share", type=float)
@@ -64,7 +64,7 @@ def main(job: str, argv: list[str] | None = None) -> int:
     elif job == "train":
         p.add_argument("--category", nargs="+", required=True, help="one or more categories, or all")
         p.add_argument("--from-run", help="use the settings of this test run")
-        p.add_argument("--feature-version", type=int, choices=[1, 2, 3], help="model input: 1 = hand-relative-v1 (wrist always 0), 2 = hand-relative-sequence-v1 (+ the wrist's movement), 3 = hand-face-location-v1 (v1 + where the hand is against the face; for Family; the app runs a face model for it)")
+        p.add_argument("--feature-version", type=int, choices=[1, 2, 3, 4], help="model input: 1 = hand-relative-v1 (wrist always 0), 2 = hand-relative-sequence-v1 (+ the wrist's movement), 3 = hand-face-location-v1 (hand location relative to the face), 4 = hand-face-expression-v1 (WH-Questions, Trainer live testing)")
         p.add_argument("--no-canonical", action="store_true", help="do not mirror left-handed clips")
         p.add_argument("--mirror-aug", action="store_true", help="mirror a share of the training clips")
         p.add_argument("--mirror-share", type=float)

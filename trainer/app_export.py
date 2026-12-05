@@ -36,7 +36,7 @@ import numpy as np
 
 from . import dataset as ds
 from . import settings as cfg
-from .features import APP_VERSIONS, FACE_CHIN, FACE_FOREHEAD, FACE_NOSE, LOC_DIM, LOC_POINTS, VERSIONS, \
+from .features import APP_VERSIONS, EXPRESSION_VERSION, FACE_CHIN, FACE_FOREHEAD, FACE_NOSE, LOC_DIM, LOC_POINTS, VERSIONS, \
     feature_dim, normalization, require_app_features
 from .landmarks import FRAME_DIM, N_FRAMES
 
@@ -236,6 +236,9 @@ def export_category(ctx, category: str, n_check: int = 8) -> dict:
     pre_p = mdir / "preprocess.json"
     require_app_features(conf, f"The model of '{category}'", "Train the model again on the Train model page, then export.")
     v = int(conf.get("feature_version", 0))
+    if v == EXPRESSION_VERSION and conf.get("normalization") == normalization(v):
+        raise ds.PlainError("The HUDYAT browser app does not support facial-expression models yet.",
+                            "Use the v4 model in Trainer Live Test. Browser export requires v1, v2 or v3.")
     if not pre_p.exists() or v not in APP_VERSIONS or conf.get("input_shape") != [N_FRAMES, feature_dim(v)]:
         raise ds.PlainError(f"The model of '{category}' was not trained with the app's features.",
                             "Train the model again on the Train model page, then export.")

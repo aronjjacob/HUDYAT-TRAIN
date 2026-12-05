@@ -24,7 +24,7 @@ def hand_stats(work: Path, clips: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFr
                 x = np.load(Path(work) / r.file)
             except OSError:
                 continue
-            if x.shape[-1] != F.RICH_DIM:
+            if x.shape[-1] not in (F.RICH_DIM, F.EXPRESSION_RICH_DIM):
                 continue
             lp, rp = x[:, LEFT_FLAG] > 0.5, x[:, RIGHT_FLAG] > 0.5
             frames += len(x)

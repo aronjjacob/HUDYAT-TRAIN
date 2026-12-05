@@ -1,6 +1,6 @@
 """The model's features, mirroring and the dominant hand (docs/FEATURES.md is the contract; tests pin it).
 
-Extraction stores one RICH sample per clip, (32, 149) float32:
+Extraction stores one float32 rich sample per clip, with 149 values per frame plus six for WH-Questions videos:
 
     0-127    the v1 frame of README section 6 (unchanged)
     128-130  Left wrist, raw:  (x * W/H, y, z * W/H) of landmark 0, before the wrist is subtracted
@@ -12,8 +12,7 @@ Extraction stores one RICH sample per clip, (32, 149) float32:
     148      Face present flag
     An absent hand's values are all zero; without a face all 13 location values are zero.
 
-From it, the model input is derived (`derive`), 128 values per frame, in one of two feature versions the HUDYAT
-app knows, so a model trained here gets in the app the numbers it was trained on:
+From it, the model input is derived (derive). The browser supports versions 1–3:
 
     v1  "hand-relative-v1": every landmark relative to its wrist (the wrist itself is 0).
     v2  "hand-relative-sequence-v1" (the format of Russel's trainer): landmarks 1-20 exactly as v1; the wrist is its
@@ -21,8 +20,10 @@ app knows, so a model trained here gets in the app the numbers it was trained on
         the clip. A still hand (a photo) gives exactly v1.
     v3  "hand-face-location-v1": v1 + the 13 location values of README 6.7 (141 values). The only version that
         tells apart signs made with the same hand at different places (Father at the forehead, Mother at the
-        chin). Used for Family; the app runs its face model only for v3 models.
- Values 0-127 are divided 3D (README 6.3); the app divides by the 2D wrist -> landmark 9 length, so each
+        chin). Used for Family.
+    v4  "hand-face-expression-v1": v2 plus face presence and six expression measurements (Trainer live only).
+
+Values 0-127 are divided 3D (README 6.3); the app divides by the 2D wrist -> landmark 9 length, so each
 present hand is divided once more by the 2D length of its own (already 3D-normalized) landmark 9. A hand whose 2D
 length is ~0 counts as absent, as in the app. (The app also stores the hands at other indices; the export reorders
 the model's first layer for that, see trainer/app_export.py.)
@@ -41,6 +42,10 @@ from .landmarks import (FRAME_DIM, HAND_DIM, LEFT_FLAG, LEFT_OFFSET, RIGHT_FLAG,
                         frame_vector, pick_hands)
 
 RICH_DIM = 149
+# Brow height and eye opening on each side, followed by mouth opening and width.
+EXPRESSION_PAIRS = ((105, 159), (334, 386), (159, 145), (386, 374), (13, 14), (61, 291))
+EXPRESSION_RICH_DIM = RICH_DIM + len(EXPRESSION_PAIRS)
+EXPRESSION_VERSION = 4
 L_WRIST, R_WRIST = slice(128, 131), slice(131, 134)
 L_SCALE, R_SCALE = 134, 135
 L_LOC, R_LOC = slice(136, 142), slice(142, 148)
@@ -49,9 +54,9 @@ LOC_DIM = 13                          # README 6.7: 6 per hand + the face flag
 FACE_NOSE, FACE_FOREHEAD, FACE_CHIN = 1, 10, 152
 LOC_POINTS = [0, 4, 8]                # wrist, thumb tip, index tip
 
-VERSIONS = (1, 2, 3)
+VERSIONS = (1, 2, 3, EXPRESSION_VERSION)
 NORMALIZATIONS = {1: "hand-relative-v1", 2: "hand-relative-sequence-v1",     # the names the HUDYAT app gives them
-                  3: "hand-face-location-v1"}
+                  3: "hand-face-location-v1", EXPRESSION_VERSION: "hand-face-expression-v1"}
 APP_VERSIONS = (1, 2, 3)              # the ones the HUDYAT app computes (v3: with its face model)
 NORMALIZATION = NORMALIZATIONS[1]
 HANDS = ("right", "left")
@@ -91,7 +96,7 @@ def require_app_features(conf: dict | None, what: str, hint: str) -> None:
 def feature_dim(version: int = 1) -> int:
     if int(version) not in VERSIONS:
         raise ValueError(f"unknown feature version {version}")
-    return FRAME_DIM + LOC_DIM if int(version) == 3 else FRAME_DIM
+    return {3: FRAME_DIM + LOC_DIM, EXPRESSION_VERSION: FRAME_DIM + 1 + len(EXPRESSION_PAIRS)}.get(int(version), FRAME_DIM)
 
 
 def normalization(version: int = 1) -> str:
@@ -141,11 +146,10 @@ def location_features(face: np.ndarray | None, best: dict[str, Hand], width: int
 
 
 def frame_vector_rich(hands: list[Hand], width: int, height: int,
-                      face: np.ndarray | None = None) -> tuple[np.ndarray, bool]:
-    """(149-vector, duplicate_label_happened): the v1 frame + raw wrist and size per hand + the location against
-    the face (zeros when no face is given or found)."""
+                      face: np.ndarray | None = None, *, expressions: bool = False) -> tuple[np.ndarray, bool]:
+    """Pack hand shape, wrist and size, face-relative location, and optional facial expressions."""
     v1, duplicate = frame_vector(hands, width, height)
-    out = np.zeros(RICH_DIM, dtype=np.float32)
+    out = np.zeros(EXPRESSION_RICH_DIM if expressions else RICH_DIM, dtype=np.float32)
     out[:FRAME_DIM] = v1
     best, _ = pick_hands(hands)
     for label, wr, sc in (("Left", L_WRIST, L_SCALE), ("Right", R_WRIST, R_SCALE)):
@@ -153,7 +157,14 @@ def frame_vector_rich(hands: list[Hand], width: int, height: int,
             w, s = wrist_and_size(best[label].landmarks, width, height)
             out[wr] = w
             out[sc] = s
-    out[L_LOC.start:] = location_features(face, best, width, height)
+    out[L_LOC.start:RICH_DIM] = location_features(face, best, width, height)
+    if expressions and out[FACE_FLAG] and len(face) > max(max(pair) for pair in EXPRESSION_PAIRS):
+        points = np.asarray(face, dtype=np.float64)[:, :2] * [width / height, 1.0]
+        start, end = np.asarray(EXPRESSION_PAIRS).T
+        face_height = np.linalg.norm(points[FACE_FOREHEAD] - points[FACE_CHIN])
+        out[RICH_DIM:] = np.linalg.norm(points[start] - points[end], axis=1) / face_height
+    elif expressions:
+        out[L_LOC.start:] = 0
     return out, duplicate
 
 
@@ -184,9 +195,12 @@ def derive(x: np.ndarray, version: int = 1) -> np.ndarray:
     absent gets location zeros too."""
     feature_dim(version)
     x = np.asarray(x, dtype=np.float32)
-    if x.shape[-1] != RICH_DIM:
-        raise ValueError(f"expected rich samples with {RICH_DIM} values per frame, got {x.shape[-1]}")
-    if int(version) == 2 and x.ndim < 2:
+    version = int(version)
+    if x.shape[-1] not in (RICH_DIM, EXPRESSION_RICH_DIM):
+        raise ValueError(f"expected rich samples, got {x.shape[-1]} values per frame")
+    if version == EXPRESSION_VERSION and x.shape[-1] != EXPRESSION_RICH_DIM:
+        raise ValueError("feature v4 requires landmarks re-extracted with facial expressions")
+    if version in (2, EXPRESSION_VERSION) and x.ndim < 2:
         raise ValueError("feature v2 needs the frames of a clip, (T,149) or (N,T,149)")
     out = x[..., :FRAME_DIM].astype(np.float64)
     for off, flag, wrist, size in ((LEFT_OFFSET, LEFT_FLAG, L_WRIST, L_SCALE), (RIGHT_OFFSET, RIGHT_FLAG, R_WRIST, R_SCALE)):
@@ -195,15 +209,17 @@ def derive(x: np.ndarray, version: int = 1) -> np.ndarray:
         present = (out[..., flag] > 0.5) & (k > SCALE_EPS)
         hand[...] = np.where(present[..., None], hand / np.where(present, k, 1.0)[..., None], 0.0)
         out[..., flag] = present
-        if int(version) == 2:
+        if version in (2, EXPRESSION_VERSION):
             # The 2D palm length in the raw wrist's units: values 0-127 are divided by the 3D size, so landmark 9's
             # 2D length k is the 2D palm length / the 3D size.
             hand[..., 0:3] = _wrist_path(x[..., wrist].astype(np.float64), k * x[..., size], present)
     if int(version) == 3:
-        loc = x[..., L_LOC.start:].astype(np.float64)
+        loc = x[..., L_LOC.start:RICH_DIM].astype(np.float64)
         loc[..., 0:6] *= out[..., LEFT_FLAG:LEFT_FLAG + 1]
         loc[..., 6:12] *= out[..., RIGHT_FLAG:RIGHT_FLAG + 1]
         out = np.concatenate([out, loc], axis=-1)
+    if version == EXPRESSION_VERSION:
+        out = np.concatenate([out, x[..., FACE_FLAG:FACE_FLAG + 1], x[..., RICH_DIM:]], axis=-1)
     return out.astype(np.float32)
 
 
@@ -234,7 +250,7 @@ def mirror(x: np.ndarray) -> np.ndarray:
     The location values are measured from the nose, so negating their x mirrors them too (the face flag stays)."""
     x = np.array(x, dtype=np.float32, copy=True)
     d = x.shape[-1]
-    if d not in (FRAME_DIM, FRAME_DIM + LOC_DIM, RICH_DIM):
+    if d not in (FRAME_DIM, FRAME_DIM + LOC_DIM, RICH_DIM, EXPRESSION_RICH_DIM):
         raise ValueError(f"unknown frame layout with {d} values")
     x[..., _X_HAND] *= -1
     order = np.arange(d)
@@ -242,12 +258,14 @@ def mirror(x: np.ndarray) -> np.ndarray:
     if d == FRAME_DIM + LOC_DIM:                    # the v3 model input: 128-133 Left location, 134-139 Right
         x[..., 128:140:2] *= -1
         order[128:134], order[134:140] = np.arange(134, 140), np.arange(128, 134)
-    if d == RICH_DIM:
+    if d in (RICH_DIM, EXPRESSION_RICH_DIM):
         x[..., [128, 131]] *= -1
         order[128:131], order[131:134] = np.arange(131, 134), np.arange(128, 131)
         order[134], order[135] = 135, 134
         x[..., [136, 138, 140, 142, 144, 146]] *= -1
         order[L_LOC], order[R_LOC] = np.arange(R_LOC.start, R_LOC.stop), np.arange(L_LOC.start, L_LOC.stop)
+    if d == EXPRESSION_RICH_DIM:
+        order[RICH_DIM:] = RICH_DIM + np.array([1, 0, 3, 2, 4, 5])
     return x[..., order]
 
 

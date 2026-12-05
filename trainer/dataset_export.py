@@ -5,7 +5,7 @@ Writes work/datasets/<category>-<dataset>-landmarks-<YYYYMMDD-HHMM>/ and a .zip 
   signs.csv                 the category's signs (as in the recorder)
   signers.csv               code, hand
   dataset/metadata.csv      one row per exported sample (the recorder's columns)
-  landmarks/<category>/<sign>/<signer>/<clip>.npy   the usable samples, 32 frames x 149 values, float32
+  landmarks/<category>/<sign>/<signer>/<clip>.npy   the usable samples, 32 frames x 149 or 155 values, float32
   landmarks_index.csv       their index rows (detection rates, trim, preprocessing id, format)
   excluded.csv              clips left out and why
   dataset.json              landmarks_only, classes, shape, preprocessing, counts, source
@@ -28,11 +28,11 @@ from pathlib import Path
 import pandas as pd
 
 from . import dataset as ds
+from . import features as F
 from . import recorder
 from . import settings as cfg
 from .landmarks import N_FRAMES
 
-DIM = 149                                   # values per frame of a rich149 sample (docs/FEATURES.md section 1)
 EXCLUDED_FIELDS = ["source_file", "sign_id", "signer", "take", "reason"]
 
 README = """HUDYAT landmark dataset: {category}
@@ -41,8 +41,8 @@ README = """HUDYAT landmark dataset: {category}
 
 What is in it
   landmarks/<category>/<sign>/<signer>/<clip>.npy
-      one sample per clip: a float32 array of shape (32, 149), the hands (and face location) in 32 frames
-      evenly spread over the sign. FEATURES.md section 1 says what each of the 149 values is.
+      one float32 array per clip, with 32 frames evenly spread over the sign.
+      See dataset.json for the shape and FEATURES.md for the feature layout.
   dataset/metadata.csv   one row per sample: signer, signing hand, sign, take, the original video's path
                          (file_path; the video itself is not included)
   landmarks_index.csv    per sample: the .npy path (file), hand detection rate, trim window, preprocessing settings
@@ -57,7 +57,7 @@ extracted in the current format are left out and listed in excluded.csv.
 Load it in Python
   import numpy as np, pandas as pd
   idx = pd.read_csv("landmarks_index.csv")
-  X = np.stack([np.load(f) for f in idx["file"]])        # (n, 32, 149)
+  X = np.stack([np.load(f) for f in idx["file"]])        # (n, 32, feature width)
   y = idx["sign_id"]
 
 Train on it in the HUDYAT Trainer
@@ -92,11 +92,15 @@ def plan(paths: cfg.Paths, data_dir: Path, category: str, settings: dict | None 
     def skip(src, sign, signer, take, reason):
         excluded.append({"source_file": src, "sign_id": sign, "signer": signer, "take": take, "reason": reason})
 
+    sample_format = (ds.EXPRESSION_FORMAT
+                     if ((usable["format"] == ds.EXPRESSION_FORMAT) & (usable["excluded_reason"] == "")
+                         & usable["file"].map(lambda f: (paths.work / f).exists())).any()
+                     else ds.SAMPLE_FORMAT)
     ok = []
     for r in usable.to_dict("records"):
         if r["excluded_reason"]:
             skip(r["source_file"], r["sign_id"], r["signer"], r["take"], r["excluded_reason"])
-        elif r["format"] != ds.SAMPLE_FORMAT:
+        elif r["format"] != sample_format:
             skip(r["source_file"], r["sign_id"], r["signer"], r["take"], "old format, re-extract")
         elif not (paths.work / r["file"]).exists():
             skip(r["source_file"], r["sign_id"], r["signer"], r["take"], "sample file missing, re-extract")
@@ -158,13 +162,15 @@ def export_category(ctx, category: str) -> dict:
         labels = {x.sign_id: x.sign_label for x in signs}
         counts = rows.groupby(["sign_id", "signer"]).size()
         params = recorder.preprocess_params(s, data_dir)
+        sample_format = rows["format"].iloc[0]
+        width = F.EXPRESSION_RICH_DIM if sample_format == ds.EXPRESSION_FORMAT else F.RICH_DIM
         info = {
             "landmarks_only": True,
             "name": name,
             "category": category,
             "classes": [{"sign_id": x.sign_id, "label": x.sign_label} for x in signs],
             "n_samples": len(rows),
-            "sample": {"shape": [N_FRAMES, DIM], "dtype": "float32", "format": ds.SAMPLE_FORMAT,
+            "sample": {"shape": [N_FRAMES, width], "dtype": "float32", "format": sample_format,
                        "description": "docs/FEATURES.md section 1 (copied as FEATURES.md)"},
             "preprocessing": {"settings": params, "ids_used": sorted(set(rows["preprocess"].astype(str)) - {""}),
                               "min_hand_detect_rate": float(s.get("min_hand_detect_rate", 0.8))},

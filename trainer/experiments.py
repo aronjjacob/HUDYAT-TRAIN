@@ -57,7 +57,7 @@ class Fitted:
 # ----------------------------------------------------------------------------
 # Clips of a category
 # ----------------------------------------------------------------------------
-def clip_table(category: str, settings: dict | None = None) -> tuple[pd.DataFrame, list[str]]:
+def clip_table(category: str, settings: dict | None = None, *, version: int = 1) -> tuple[pd.DataFrame, list[str]]:
     """Usable clips of `category`: file, label, signer, hand, group, source_file; and the labels (the category's signs
     that have clips, nothing else: no none class)."""
     s = settings or cfg.load_settings()
@@ -77,10 +77,13 @@ def clip_table(category: str, settings: dict | None = None) -> tuple[pd.DataFram
     rows = u[(u["category"] == category) & u["sign_id"].isin(cat_signs)]
     if rows.empty:
         raise ds.PlainError(f"No usable clips of {category} yet.", "Extract them on the Preprocess page.")
-    old = rows[rows["format"].fillna("") != ds.SAMPLE_FORMAT]
+    old = rows[~rows["format"].isin(ds.RICH_FORMATS)]
     if not old.empty:
         raise ds.PlainError(f"{ds.plural(len(old), 'sample')} of {category} made before the new sample format.",
                             "Open the Preprocess page and press 'Extract landmarks' once; they are extracted again.")
+    if version == F.EXPRESSION_VERSION and not rows["format"].eq(ds.EXPRESSION_FORMAT).all():
+        raise ds.PlainError("Feature v4 requires facial expressions in every sample.",
+                            "Extract WH-Questions video landmarks on the Preprocess page.")
     hands = ds.clip_hands(data_dir)
     from .upload import group_key
     out = pd.DataFrame({
@@ -125,16 +128,20 @@ def mirror_allowed(labels: list[str], signs: list[ds.Sign], on: bool) -> dict[st
     return {lab: int(lab in marked) if marked else 1 for lab in labels}
 
 
-def load_rich(work: Path, items: list[dict], labels: list[str]) -> tuple[np.ndarray, np.ndarray]:
+def load_rich(work: Path, items: list[dict], labels: list[str], version: int = 1) -> tuple[np.ndarray, np.ndarray]:
+    width = F.EXPRESSION_RICH_DIM if version == F.EXPRESSION_VERSION else F.RICH_DIM
     index = {lab: i for i, lab in enumerate(labels)}
-    X = np.zeros((len(items), 32, F.RICH_DIM), np.float32)
+    X = np.zeros((len(items), 32, width), np.float32)
     y = np.zeros(len(items), np.int64)
     for i, it in enumerate(items):
         a = np.load(Path(work) / it["file"])
-        if a.shape != (32, F.RICH_DIM):
+        if a.shape == (32, F.RICH_DIM) and version == F.EXPRESSION_VERSION:
+            raise ds.PlainError("Feature v4 requires facial expressions in every sample.",
+                                "Extract WH-Questions video landmarks on the Preprocess page.")
+        if a.shape not in ((32, F.RICH_DIM), (32, F.EXPRESSION_RICH_DIM)):
             raise ds.PlainError(f"{it['file']} has the old format {a.shape}.",
                                 "Open the Preprocess page and press 'Extract landmarks'.")
-        X[i] = a
+        X[i] = a[:, :width]
         y[i] = index[it["label"]]
     return X, y
 
@@ -287,7 +294,7 @@ def run(ctx, test: str | None = None, category: str | None = None, opts: dict | 
         ctx.log(f"Resuming {conf['run_id']}: finished rounds are kept.")
     else:
         o = {**DEFAULT_OPTS, **{k: v for k, v in (opts or {}).items() if v is not None}}
-        clips, labels = clip_table(category)
+        clips, labels = clip_table(category, version=int(o['feature_version']))
         check_test_possible(clips, test)
         seed = int(o["seed"])
         if test == "random":
@@ -351,9 +358,9 @@ def run(ctx, test: str | None = None, category: str | None = None, opts: dict | 
 
 def _run_round(ctx, paths, r: dict, labels: list[str], o: dict, mirror_ok: dict, rdir: Path, fit) -> None:
     version = int(o["feature_version"])
-    Xtr, ytr = load_rich(paths.work, r["train"], labels)
-    Xva, yva = load_rich(paths.work, r["val"], labels)
-    Xte, yte = load_rich(paths.work, r["test"], labels)
+    Xtr, ytr = load_rich(paths.work, r["train"], labels, version)
+    Xva, yva = load_rich(paths.work, r["val"], labels, version)
+    Xte, yte = load_rich(paths.work, r["test"], labels, version)
     if not len(Xtr) or not len(Xva) or not len(Xte):
         raise ds.PlainError(f"Round {r['name']} has no {'training' if not len(Xtr) else 'validation' if not len(Xva) else 'test'} "
                             "clips.", "Record more clips, then run the test again.")

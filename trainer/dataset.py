@@ -18,6 +18,9 @@ INDEX_FIELDS = ["file", "category", "sign_id", "signer", "take", "fps", "n_frame
                 "face_detect_rate"]
 SPLIT_NAMES = ("train", "val", "test")
 SAMPLE_FORMAT = "rich149"          # (32, 149) samples of docs/FEATURES.md; older samples (128 / 136) are re-extracted
+EXPRESSION_FORMAT = "rich155"
+WH_QUESTIONS = "wh_questions"
+RICH_FORMATS = (SAMPLE_FORMAT, EXPRESSION_FORMAT)
 VALIDATION_FIELDS = ["time", "source_file", "decision", "reason", "reviewer"]
 
 STATUS_OK = "ok"
@@ -116,6 +119,13 @@ def kept_rows(data_dir: Path, signs: list[Sign] | None = None, include_static: b
         signs = load_signs(data_dir)
     df = df[df["category"].isin(extract_categories(signs, include_static))]
     return df.copy()
+
+
+def sample_format(category: str, source_file: str) -> str:
+    from .landmarks import IMAGE_EXT
+    if category == WH_QUESTIONS and Path(source_file).suffix.lower() not in IMAGE_EXT:
+        return EXPRESSION_FORMAT
+    return SAMPLE_FORMAT
 
 
 def npy_rel_path(row) -> str:

@@ -250,8 +250,9 @@ def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: s
         shots.mkdir(parents=True, exist_ok=True)
     taken: set[str] = set()
     landmarker = create_landmarker(params=clf.params)
-    # Feature v3 measures the hands against the face (README 6.7); the other versions don't need the face model.
-    face_landmarker = create_face_landmarker() if int(clf.feature_version) == 3 else None
+    from .features import EXPRESSION_VERSION
+    expressions = int(clf.feature_version) == EXPRESSION_VERSION
+    face_landmarker = create_face_landmarker() if expressions or int(clf.feature_version) == 3 else None
     seg = AppClipSegmenter(fps) if capture == "app" else LiveSegmenter(fps)
     t_hand: float | None = None                               # when the current window's first hand was seen
     from .features import frame_vector_rich
@@ -326,7 +327,7 @@ def run(ctx, category: str, mode: str = "free", tester: str = "", tester_hand: s
             hands = detect(landmarker, frame, ts)                      # UNMIRRORED frame
             face = detect_face(face_landmarker, frame, ts) if face_landmarker is not None else None
             h, w = frame.shape[:2]
-            vec, _ = frame_vector_rich(hands, w, h, face)
+            vec, _ = frame_vector_rich(hands, w, h, face, expressions=expressions)
             was_signing = seg.signing
             win = seg.push(vec, len(hands))
             if not was_signing and (seg.signing or win is not None):          # a window started with this frame

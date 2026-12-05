@@ -33,6 +33,31 @@ def face_points(nose=(0.5, 0.4), forehead_y=0.25, chin_y=0.55, seed=0):
     return f
 
 
+def test_expression_features_follow_face_presence_and_mirroring():
+    hands = [hand("Right", 5)]
+    face = face_points()
+    neutral, _ = F.frame_vector_rich(hands, 1280, 720, face, expressions=True)
+    face[14] = face[13] + [0, 0.12, 0]
+    open_mouth, _ = F.frame_vector_rich(hands, 1280, 720, face, expressions=True)
+    missing, _ = F.frame_vector_rich(hands, 1280, 720, expressions=True)
+
+    sample = L.resample(np.stack([neutral, open_mouth, missing]), n_out=5)
+    assert sample.shape == (5, 155)
+    np.testing.assert_allclose(sample[1, 149:], (neutral[149:] + open_mouth[149:]) / 2)
+    np.testing.assert_array_equal(sample[3:, 148:], 0)
+    mirrored = F.mirror(sample)
+    np.testing.assert_array_equal(mirrored[:, 149:153], sample[:, [150, 149, 152, 151]])
+    np.testing.assert_array_equal(F.mirror(mirrored), sample)
+
+    model_input = F.derive(sample, 4)
+    assert model_input.shape == (5, 135)
+    np.testing.assert_array_equal(model_input[:, :128], F.derive(sample[:, :149], 2))
+    np.testing.assert_array_equal(F.derive(sample, 3), F.derive(sample[:, :149], 3))
+    assert model_input[2, 133] == pytest.approx(0.4)
+    with pytest.raises(ValueError, match="re-extracted"):
+        F.derive(sample[:, :149], 4)
+
+
 def rich_window(T=32, left=True, right=True, seed=0, move_left=0.0, move_right=0.0, face=False):
     """T rich frames; each present hand drifts along x by move_* per frame (in normalized image units).
     face=True adds a still face, so the location values are filled in."""
@@ -88,7 +113,7 @@ def test_model_input_is_the_apps_hand_relative_v1(W, H):
     hs = [hand("Left", 1), hand("Right", 2)]
     rich, _ = F.frame_vector_rich(hs, W, H)
     np.testing.assert_allclose(F.derive(rich[None], 1)[0], app_normalize_frame(hs, W, H), atol=1e-5)
-    assert F.feature_dim(1) == F.feature_dim(2) == 128 and F.feature_dim(3) == 141 and F.VERSIONS == (1, 2, 3)
+    assert F.feature_dim(1) == F.feature_dim(2) == 128 and F.feature_dim(3) == 141 and F.APP_VERSIONS == (1, 2, 3)
     with pytest.raises(ValueError):
         F.derive(rich[None], 4)
 
